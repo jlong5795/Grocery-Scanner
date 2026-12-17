@@ -43,3 +43,33 @@ export function totals(scores: readonly PhotoScore[]) {
     recall: expected ? hits / expected : null,
   };
 }
+
+/**
+ * Haul photos: how the list check would go. `list` maps each list line, as
+ * typed, to the product in the photo it should match, or null if it wasn't
+ * bought. The costly error is a false "missing": the item goes back on the
+ * list although it came home.
+ */
+export interface HaulScore {
+  lines: number;
+  correct: number;
+  /** Bought, but the check said it wasn't in the photo. */
+  falseMissing: string[];
+  /** Not bought, but the check matched it to something in the photo. */
+  falseFound: string[];
+}
+
+export function scoreHaul(
+  list: Readonly<Record<string, string | null>>,
+  foundLines: ReadonlySet<string>,
+): HaulScore {
+  const falseMissing: string[] = [];
+  const falseFound: string[] = [];
+  for (const [line, expected] of Object.entries(list)) {
+    const found = foundLines.has(line);
+    if (expected && !found) falseMissing.push(line);
+    if (!expected && found) falseFound.push(line);
+  }
+  const lines = Object.keys(list).length;
+  return { lines, correct: lines - falseMissing.length - falseFound.length, falseMissing, falseFound };
+}

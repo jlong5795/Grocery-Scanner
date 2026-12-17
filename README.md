@@ -43,6 +43,11 @@ To compare models on your own photos before changing `VISION_MODEL`, put photos 
 npm run eval:vision -- path/to/photos --models claude-opus-5,claude-sonnet-5-5,claude-haiku-5-5
 ```
 
+For a haul photo (groceries just bought), the label can also hold the shopping list as you typed it and what
+each line should match in the photo, `null` if you didn't buy it:
+`{"haul-1.jpg": {"items": ["Horizon Organic Whole Milk", "Cheerios"], "list": {"milk": "Horizon Organic Whole Milk", "bananas": null}}}`.
+The run then also reports how many list lines the haul check gets right, and which it would wrongly put back on the list.
+
 It prints recall, precision and cost per model, and writes the details next to the photos. Each photo is one billed API call per model.
 
 For trying the app without an API key, set `VISION_MODEL="fake"` (development only): the first scan finds three items, later scans play a week where some have run out.
