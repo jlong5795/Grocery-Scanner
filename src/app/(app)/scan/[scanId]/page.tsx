@@ -190,7 +190,11 @@ function Review({ scan }: { scan: Scan }) {
             className="shadow-lg"
             onClick={() => undecided.forEach((d) => decide(d.id, { action: "confirm" }))}
           >
-            Confirm the other {undecided.length}
+            {undecided.length === flagged.length
+              ? flagged.length === 1
+                ? "It's right, confirm it"
+                : `They're right, confirm all ${flagged.length}`
+              : `Confirm the other ${undecided.length}`}
           </Button>
         ) : (
           <Button size="lg" className="shadow-lg" disabled={finalize.isPending || review.isPending} onClick={() => void save()}>

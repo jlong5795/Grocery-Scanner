@@ -33,6 +33,20 @@ Minimum `.env` for a local run: `DATABASE_URL`, `HOUSEHOLD_EMAILS`, `AUTH_DEV_LO
 
 Push notifications need HTTPS (localhost is exempt). On iPhone they only work once the app is added to the Home Screen (iOS 16.4+).
 
+## Measuring scans (phase 1)
+
+Every scan records the model, tokens and cost of its vision calls. Settings → **Scan quality** shows, per saved scan, how many corrections it needed (rejected or renamed in review, plus "not spotted" items you still had) and what it cost.
+
+To compare models on your own photos before changing `VISION_MODEL`, put photos in a folder with a `labels.json` listing what's really in each one (`{"pantry-1.jpg": ["Jif Creamy Peanut Butter", "Cheerios"]}`) and run:
+
+```bash
+npm run eval:vision -- path/to/photos --models claude-opus-5,claude-sonnet-5-5,claude-haiku-5-5
+```
+
+It prints recall, precision and cost per model, and writes the details next to the photos. Each photo is one billed API call per model.
+
+For trying the app without an API key, set `VISION_MODEL="fake"` (development only): the first scan finds three items, later scans play a week where some have run out.
+
 ## Tests
 
 ```bash

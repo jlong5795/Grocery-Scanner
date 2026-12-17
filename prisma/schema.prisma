@@ -118,6 +118,17 @@ model Scan {
   photos      ScanPhoto[]
   detections  Detection[]
 
+  // What processing cost (phase 1: measure cost per scan). Summed over every
+  // vision call; costMicros is null when the model's price is unknown.
+  model        String?
+  visionCalls  Int     @default(0)
+  inputTokens  Int     @default(0)
+  outputTokens Int     @default(0)
+  costMicros   Int? // micro-dollars (1e-6 USD)
+
+  flaggedItems  PantryItem[]    @relation("FlaggedBy")
+  missReviews   MissReview[]
+
   @@index([storageType, createdAt])
 }
 
@@ -140,6 +151,7 @@ model Detection {
   photo         ScanPhoto       @relation(fields: [photoId], references: [id], onDelete: Cascade)
   fingerprint   String // stable lowercase identity: brand+name, no qty/condition
   name          String
+  originalName  String? // what the model called it, when a person renamed it in review
   brand         String?
   category      String?
   confidence    Float // 0.70-0.85 goes to review; above 0.85 is auto-accepted
@@ -177,11 +189,36 @@ model PantryItem {
   lastSeenAt             DateTime    @default(now())
   status                 ItemStatus  @default(IN_STOCK)
   representativePhotoUrl String?
+  // The scan that last marked this item NOT_SPOTTED, so the review outcome
+  // ("still have it" = a miss by the scanner) can be charged to that scan.
+  flaggedByScanId        String?
+  flaggedByScan          Scan?       @relation("FlaggedBy", fields: [flaggedByScanId], references: [id], onDelete: SetNull)
 
-  detections Detection[]
-  listItems  GroceryListItem[]
+  detections  Detection[]
+  listItems   GroceryListItem[]
+  missReviews MissReview[]
 
   @@index([storageType, status])
+}
+
+enum MissOutcome {
+  GONE // really ran out: the scan was right
+  STILL_HAVE // the scan missed it
+  SNOOZED
+  IGNORED
+}
+
+// One answer to the "not spotted" review, kept to measure scan accuracy.
+model MissReview {
+  id        String      @id @default(cuid())
+  itemId    String
+  item      PantryItem  @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  scanId    String?
+  scan      Scan?       @relation(fields: [scanId], references: [id], onDelete: SetNull)
+  outcome   MissOutcome
+  createdAt DateTime    @default(now())
+
+  @@index([scanId])
 }
 
 // ---------------------------------------------------------------------------

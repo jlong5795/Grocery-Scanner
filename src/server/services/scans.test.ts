@@ -3,7 +3,14 @@ import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import type { RawDetection } from "~/server/domain/inventory";
 import { makeUser, resetDb, testDb } from "~/test/db";
 
-import { type DetectFn, finalizeScan, processScan, reviewScan } from "./scans";
+import {
+  type DetectFn,
+  finalizeScan,
+  processScan,
+  recordMissOutcome,
+  reviewScan,
+  scanQualityReport,
+} from "./scans";
 
 const db = testDb();
 afterAll(() => db.$disconnect());
@@ -21,7 +28,10 @@ const det = (fingerprint: string, confidence: number, name = fingerprint): Omit<
 
 /** Fake vision: returns the given detections for each photo index. */
 function fakeDetect(byPhoto: Omit<RawDetection, "photoIndex">[][]): DetectFn {
-  return async (photo) => (byPhoto[photo.index] ?? []).map((d) => ({ ...d, photoIndex: photo.index }));
+  return async (photo) => ({
+    detections: (byPhoto[photo.index] ?? []).map((d) => ({ ...d, photoIndex: photo.index })),
+    usage: { model: "claude-opus-5", inputTokens: 2000, outputTokens: 500 },
+  });
 }
 const readPhoto = async () => ({ bytes: Buffer.from("x"), contentType: "image/jpeg" });
 
@@ -133,5 +143,52 @@ describe("reviewScan + finalizeScan", () => {
     await processScan(db, scan.id, { readPhoto, detect: fakeDetect([[det("jif", 0.95)]]) });
     await finalizeScan(db, scan.id);
     expect((await db.pantryItem.findUniqueOrThrow({ where: { id: snoozed.id } })).status).toBe("NOT_SPOTTED");
+  });
+});
+
+describe("scan metrics", () => {
+  it("records tokens and cost across every photo", async () => {
+    const scan = await scanWithPhotos("DRY", 3);
+    await processScan(db, scan.id, { readPhoto, detect: fakeDetect([[det("rice", 0.95)]]) });
+    const after = await db.scan.findUniqueOrThrow({ where: { id: scan.id } });
+    expect(after).toMatchObject({
+      model: "claude-opus-5",
+      visionCalls: 3,
+      inputTokens: 6000,
+      outputTokens: 1500,
+      costMicros: 3 * 22_500,
+    });
+  });
+
+  it("charges renames, rejects and still-have answers to the scan", async () => {
+    const oats = await db.pantryItem.create({
+      data: { fingerprint: "rolled oats", storageType: "DRY", displayName: "Oats" },
+    });
+    const flour = await db.pantryItem.create({
+      data: { fingerprint: "flour", storageType: "DRY", displayName: "Flour" },
+    });
+    const scan = await scanWithPhotos("DRY", 1);
+    await processScan(db, scan.id, {
+      readPhoto,
+      detect: fakeDetect([[det("rice", 0.8), det("glitter", 0.75), det("jif", 0.95)]]),
+    });
+    const pending = await db.detection.findMany({ where: { scanId: scan.id, status: "PENDING_REVIEW" } });
+    await reviewScan(db, scan.id, [
+      { detectionId: pending.find((d) => d.fingerprint === "rice")!.id, action: "confirm", name: "Basmati Rice" },
+      { detectionId: pending.find((d) => d.fingerprint === "glitter")!.id, action: "reject" },
+    ]);
+    await finalizeScan(db, scan.id);
+
+    const flagged = await db.pantryItem.findMany({ where: { status: "NOT_SPOTTED" } });
+    expect(flagged.map((f) => f.flaggedByScanId)).toEqual([scan.id, scan.id]);
+    await recordMissOutcome(db, flagged.find((f) => f.id === oats.id)!, "STILL_HAVE");
+    await recordMissOutcome(db, flagged.find((f) => f.id === flour.id)!, "GONE");
+    // An item that isn't flagged gives no answer to count.
+    await recordMissOutcome(db, { id: oats.id, status: "IN_STOCK", flaggedByScanId: scan.id }, "STILL_HAVE");
+
+    const { rows, summary } = await scanQualityReport(db);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ rejected: 1, renamed: 1, stillHad: 1, ranOut: 1, corrections: 3 });
+    expect(summary.medianCorrections).toBe(3);
   });
 });

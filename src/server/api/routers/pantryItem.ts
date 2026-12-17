@@ -2,6 +2,7 @@ import { z } from "zod";
 
 import { createTRPCRouter, protectedProcedure } from "~/server/api/trpc";
 import { addItem } from "~/server/services/lists";
+import { recordMissOutcome } from "~/server/services/scans";
 import { photoUrl } from "~/server/services/storage";
 
 const storageType = z.enum(["REFRIGERATED", "DRY"]);
@@ -55,6 +56,8 @@ export const pantryItemRouter = createTRPCRouter({
 
   /** Confirm gone: OUT, and onto the open shopping list (created if needed). */
   confirmMissing: protectedProcedure.input(itemId).mutation(async ({ ctx, input }) => {
+    const before = await ctx.db.pantryItem.findUniqueOrThrow({ where: { id: input.itemId } });
+    await recordMissOutcome(ctx.db, before, "GONE");
     const item = await ctx.db.pantryItem.update({
       where: { id: input.itemId },
       data: { status: "OUT" },
@@ -67,14 +70,19 @@ export const pantryItemRouter = createTRPCRouter({
   }),
 
   /** Still have it. */
-  dismissMissing: protectedProcedure.input(itemId).mutation(({ ctx, input }) =>
-    ctx.db.pantryItem.update({ where: { id: input.itemId }, data: { status: "IN_STOCK" } }),
-  ),
+  dismissMissing: protectedProcedure.input(itemId).mutation(async ({ ctx, input }) => {
+    const before = await ctx.db.pantryItem.findUniqueOrThrow({ where: { id: input.itemId } });
+    await recordMissOutcome(ctx.db, before, "STILL_HAVE");
+    return ctx.db.pantryItem.update({ where: { id: input.itemId }, data: { status: "IN_STOCK" } });
+  }),
 
   /** Ask again at the next scan of this storage type. */
-  snooze: protectedProcedure.input(itemId).mutation(({ ctx, input }) =>
-    ctx.db.pantryItem.update({ where: { id: input.itemId }, data: { status: "SNOOZED" } }),
-  ),
+  snooze: protectedProcedure.input(itemId).mutation(async ({ ctx, input }) => {
+    const before = await ctx.db.pantryItem.findUniqueOrThrow({ where: { id: input.itemId } });
+    // Snoozing an already-snoozed item isn't a new answer.
+    if (before.status === "NOT_SPOTTED") await recordMissOutcome(ctx.db, before, "SNOOZED");
+    return ctx.db.pantryItem.update({ where: { id: input.itemId }, data: { status: "SNOOZED" } });
+  }),
 
   /** "Don't restock" (ignored = true) or un-ignore from Settings. */
   setIgnored: protectedProcedure
@@ -83,6 +91,8 @@ export const pantryItemRouter = createTRPCRouter({
       // An ignored item is never "not spotted", so it leaves the review queue.
       // Items already OUT stay OUT; they're on a shopping list.
       if (input.ignored) {
+        const before = await ctx.db.pantryItem.findUniqueOrThrow({ where: { id: input.itemId } });
+        await recordMissOutcome(ctx.db, before, "IGNORED");
         await ctx.db.pantryItem.updateMany({
           where: { id: input.itemId, status: { in: ["NOT_SPOTTED", "SNOOZED"] } },
           data: { status: "IN_STOCK" },

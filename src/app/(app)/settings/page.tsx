@@ -3,6 +3,7 @@ import { signOut } from "~/server/auth";
 import { CatalogSection } from "./catalog";
 import { MembersSection } from "./members";
 import { NotificationsSection } from "./notifications";
+import { ScanQualitySection } from "./scan-quality";
 import { StoresSection } from "./stores";
 
 export default function SettingsPage() {
@@ -12,6 +13,7 @@ export default function SettingsPage() {
       <NotificationsSection />
       <StoresSection />
       <CatalogSection />
+      <ScanQualitySection />
       <MembersSection />
       <form
         action={async () => {

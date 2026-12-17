@@ -2,7 +2,7 @@ import { after } from "next/server";
 import { z } from "zod";
 
 import { createTRPCRouter, protectedProcedure } from "~/server/api/trpc";
-import { finalizeScan, processScan, reviewScan } from "~/server/services/scans";
+import { finalizeScan, processScan, reviewScan, scanQualityReport } from "~/server/services/scans";
 import { photoUrl, readPhoto } from "~/server/services/storage";
 import { detectItemsInPhoto } from "~/server/services/vision";
 
@@ -77,6 +77,11 @@ export const scanRouter = createTRPCRouter({
       }),
     )
     .mutation(({ ctx, input }) => reviewScan(ctx.db, input.scanId, input.decisions)),
+
+  /** Phase 1 scorecard: corrections and cost per finalized scan. */
+  quality: protectedProcedure
+    .input(z.object({ limit: z.number().int().min(1).max(100).default(20) }).optional())
+    .query(({ ctx, input }) => scanQualityReport(ctx.db, input?.limit)),
 
   /** Commit catalog updates and compute the "not spotted" list. */
   finalize: protectedProcedure

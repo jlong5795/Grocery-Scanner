@@ -1,6 +1,8 @@
 import { TRPCError } from "@trpc/server";
 
-import type { Prisma, PrismaClient } from "../../../generated/prisma";
+import type { MissOutcome, Prisma, PrismaClient } from "../../../generated/prisma";
+import { costMicros } from "~/server/domain/cost";
+import { rollupQuality, summarizeScan } from "~/server/domain/scanQuality";
 import { bestMatch, normalizeFingerprint } from "~/server/domain/fingerprint";
 import {
   type RawDetection,
@@ -8,7 +10,7 @@ import {
   dedupeAcrossPhotos,
   reviewBand,
 } from "~/server/domain/inventory";
-import type { PhotoInput } from "./vision";
+import type { DetectResult, PhotoInput } from "./vision-core";
 
 /**
  * Scan pipeline (spec Flow A + sections 5 and 6):
@@ -17,7 +19,7 @@ import type { PhotoInput } from "./vision";
  *   finalizeScan confirmed detections update the catalog; the missing-item rule runs
  */
 
-export type DetectFn = (photo: PhotoInput, knownFingerprints: readonly string[]) => Promise<RawDetection[]>;
+export type DetectFn = (photo: PhotoInput, knownFingerprints: readonly string[]) => Promise<DetectResult>;
 export type ReadPhotoFn = (key: string) => Promise<{ bytes: Buffer; contentType: string } | null>;
 
 const VISION_CONCURRENCY = 4;
@@ -66,8 +68,9 @@ export async function processScan(
     );
 
     const kept = dedupeAcrossPhotos(
-      perPhoto.flat().filter((d) => reviewBand(d.confidence) !== "drop"),
+      perPhoto.flatMap((r) => r.detections).filter((d) => reviewBand(d.confidence) !== "drop"),
     );
+    const usage = summarizeUsage(perPhoto);
 
     await db.detection.createMany({
       data: kept.map((d) => {
@@ -87,12 +90,34 @@ export async function processScan(
       }),
     });
 
-    await db.scan.update({ where: { id: scanId }, data: { status: "REVIEW" } });
+    await db.scan.update({ where: { id: scanId }, data: { status: "REVIEW", ...usage } });
   } catch (err) {
     const message = err instanceof Error ? err.message : "Scan processing failed.";
     console.error(`[scan ${scanId}]`, err);
     await db.scan.update({ where: { id: scanId }, data: { status: "FAILED", error: message } });
   }
+}
+
+/** Sum token use and cost over every vision call in a scan. */
+export function summarizeUsage(results: readonly DetectResult[]) {
+  let inputTokens = 0;
+  let outputTokens = 0;
+  let cost: number | null = 0;
+  const models = new Set<string>();
+  for (const { usage } of results) {
+    models.add(usage.model);
+    inputTokens += usage.inputTokens + (usage.cacheWriteTokens ?? 0) + (usage.cacheReadTokens ?? 0);
+    outputTokens += usage.outputTokens;
+    const c = costMicros(usage);
+    cost = cost == null || c == null ? null : cost + c;
+  }
+  return {
+    model: [...models].sort().join(", ") || null,
+    visionCalls: results.length,
+    inputTokens,
+    outputTokens,
+    costMicros: cost,
+  };
 }
 
 export interface ReviewDecision {
@@ -103,11 +128,15 @@ export interface ReviewDecision {
 }
 
 export async function reviewScan(db: PrismaClient, scanId: string, decisions: ReviewDecision[]) {
-  const scan = await db.scan.findUniqueOrThrow({ where: { id: scanId } });
+  const scan = await db.scan.findUniqueOrThrow({
+    where: { id: scanId },
+    include: { detections: { select: { id: true, name: true, originalName: true } } },
+  });
   if (scan.status !== "REVIEW") {
     throw new TRPCError({ code: "BAD_REQUEST", message: "This scan isn't awaiting review." });
   }
   const catalog = await db.pantryItem.findMany({ select: { id: true, fingerprint: true } });
+  const byId = new Map(scan.detections.map((d) => [d.id, d]));
 
   await db.$transaction(
     decisions.map((d) => {
@@ -115,7 +144,10 @@ export async function reviewScan(db: PrismaClient, scanId: string, decisions: Re
         status: d.action === "confirm" ? "CONFIRMED" : "REJECTED",
       };
       const name = d.name?.trim();
-      if (name) {
+      const current = byId.get(d.detectionId);
+      if (name && current && name !== current.name) {
+        // Keep the model's first answer so renames can be counted as corrections.
+        data.originalName = current.originalName ?? current.name;
         const fingerprint = normalizeFingerprint(name);
         const match = bestMatch(fingerprint, catalog, (c) => c.fingerprint)?.item.id;
         data.name = name;
@@ -194,7 +226,7 @@ export async function finalizeScan(db: PrismaClient, scanId: string) {
     if (notSpotted.length > 0) {
       await tx.pantryItem.updateMany({
         where: { id: { in: notSpotted } },
-        data: { status: "NOT_SPOTTED" },
+        data: { status: "NOT_SPOTTED", flaggedByScanId: scanId },
       });
     }
 
@@ -205,4 +237,47 @@ export async function finalizeScan(db: PrismaClient, scanId: string) {
 
     return { seen: seen.size, created, notSpotted: notSpotted.length };
   });
+}
+
+/**
+ * Record a person's answer to the "not spotted" review, charged to the scan
+ * that flagged the item. Only answers to an open flag count; changing an item
+ * from Settings later doesn't.
+ */
+export async function recordMissOutcome(
+  db: PrismaClient | Prisma.TransactionClient,
+  item: { id: string; status: string; flaggedByScanId: string | null },
+  outcome: MissOutcome,
+) {
+  if (item.status !== "NOT_SPOTTED" && item.status !== "SNOOZED") return;
+  await db.missReview.create({
+    data: { itemId: item.id, scanId: item.flaggedByScanId, outcome },
+  });
+}
+
+/** Per-scan scorecard for the last `limit` finalized scans, newest first. */
+export async function scanQualityReport(db: PrismaClient, limit = 20) {
+  const scans = await db.scan.findMany({
+    where: { status: "FINALIZED" },
+    orderBy: { finalizedAt: "desc" },
+    take: limit,
+    include: {
+      _count: { select: { photos: true } },
+      detections: { select: { status: true, confidence: true, originalName: true } },
+      missReviews: { select: { outcome: true } },
+    },
+  });
+  const rows = scans.map((s) =>
+    summarizeScan({
+      id: s.id,
+      storageType: s.storageType,
+      finalizedAt: s.finalizedAt,
+      photoCount: s._count.photos,
+      model: s.model,
+      costMicros: s.costMicros,
+      detections: s.detections,
+      missReviews: s.missReviews,
+    }),
+  );
+  return { rows, summary: rollupQuality(rows) };
 }
