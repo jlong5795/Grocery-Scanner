@@ -189,6 +189,7 @@ model PantryItem {
   lastSeenAt             DateTime    @default(now())
   status                 ItemStatus  @default(IN_STOCK)
   representativePhotoUrl String?
+  rebuySnoozedUntil      DateTime? // "not yet" on a running-low suggestion
   // The scan that last marked this item NOT_SPOTTED, so the review outcome
   // ("still have it" = a miss by the scanner) can be charged to that scan.
   flaggedByScanId        String?

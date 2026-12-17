@@ -2,6 +2,7 @@ import { z } from "zod";
 
 import { createTRPCRouter, protectedProcedure } from "~/server/api/trpc";
 import { addItem } from "~/server/services/lists";
+import { rebuySuggestions, snoozeRebuy } from "~/server/services/rebuy";
 import { recordMissOutcome } from "~/server/services/scans";
 import { photoUrl } from "~/server/services/storage";
 
@@ -53,6 +54,15 @@ export const pantryItemRouter = createTRPCRouter({
       DRY: rows.find((r) => r.storageType === "DRY")?._count ?? 0,
     };
   }),
+
+  /** Running low: items the household usually rebuys about now. */
+  rebuySuggestions: protectedProcedure.query(async ({ ctx }) => {
+    const items = await rebuySuggestions(ctx.db);
+    return items.map((i) => ({ ...i, photoSrc: photoUrl(i.photoUrl) }));
+  }),
+
+  /** "Not yet" on a running-low suggestion. */
+  snoozeRebuy: protectedProcedure.input(itemId).mutation(({ ctx, input }) => snoozeRebuy(ctx.db, input.itemId)),
 
   /** Confirm gone: OUT, and onto the open shopping list (created if needed). */
   confirmMissing: protectedProcedure.input(itemId).mutation(async ({ ctx, input }) => {

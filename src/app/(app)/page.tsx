@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 
 import { QuickAdd } from "~/app/_components/quick-add";
+import { RunningLow } from "~/app/_components/running-low";
 import { STORAGE_HINT, STORAGE_LABEL, firstName, relativeDay } from "~/app/_components/format";
 import { Badge, Button, Card, ErrorNote } from "~/app/_components/ui";
 import { api } from "~/trpc/react";
@@ -72,6 +73,8 @@ export default function HomePage() {
           </span>
         </Card>
       </Link>
+
+      <RunningLow />
 
       <QuickAdd />
 
