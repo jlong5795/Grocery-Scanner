@@ -4,7 +4,7 @@ import { useState } from "react";
 
 import { QuickAdd } from "~/app/_components/quick-add";
 import { firstName } from "~/app/_components/format";
-import { Button, Card, EmptyState, ErrorNote, PageHeader, Spinner } from "~/app/_components/ui";
+import { Button, Card, EmptyState, ErrorNote, LinkButton, PageHeader, Spinner } from "~/app/_components/ui";
 import { type RouterOutputs, api } from "~/trpc/react";
 
 import { ShoppingView } from "./shopping-view";
@@ -43,7 +43,16 @@ function EditableList({ list }: { list: OpenList }) {
 
   return (
     <main className="flex flex-col gap-3 pb-28">
-      <PageHeader title="Shopping list" />
+      <PageHeader
+        title="Shopping list"
+        action={
+          list.items.some((i) => !i.checkedAt) && (
+            <LinkButton variant="secondary" href="/cart">
+              Order on Walmart
+            </LinkButton>
+          )
+        }
+      />
       <div className="px-4">
         <QuickAdd />
       </div>

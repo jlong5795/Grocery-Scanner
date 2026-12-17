@@ -47,6 +47,13 @@ It prints recall, precision and cost per model, and writes the details next to t
 
 For trying the app without an API key, set `VISION_MODEL="fake"` (development only): the first scan finds three items, later scans play a week where some have run out.
 
+## Ordering (phase 2)
+
+The app fills a store cart; the shopper reviews it and checks out on the store's site. It never places an order.
+
+- **Walmart cart** (`/cart`, or *Order on Walmart* on the list). Link each list item to a Walmart product by pasting its product link (once: links are remembered by item). *Open Walmart* builds an add-to-cart link for every linked item; *Yes, I placed the order* checks those items off and counts toward "orders from the app's cart, weeks in a row". The add-to-cart link format in `src/server/services/carts/walmart.ts` is unverified: test it with real items. Each store lives behind its own adapter in `src/server/services/carts/`.
+- **Running low soon** (home screen). After three trips that bought an item, the app learns its typical rebuy interval and suggests it shortly before it's due.
+
 ## Tests
 
 ```bash

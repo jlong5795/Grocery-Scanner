@@ -1,3 +1,4 @@
+import { cartRouter } from "~/server/api/routers/cart";
 import { groceryListRouter } from "~/server/api/routers/groceryList";
 import { householdRouter } from "~/server/api/routers/household";
 import { pantryItemRouter } from "~/server/api/routers/pantryItem";
@@ -15,6 +16,7 @@ export const appRouter = createTRPCRouter({
   push: pushRouter,
   store: storeRouter,
   household: householdRouter,
+  cart: cartRouter,
 });
 
 export type AppRouter = typeof appRouter;

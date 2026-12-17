@@ -60,6 +60,7 @@ model User {
   checkedItems          GroceryListItem[]     @relation("CheckedBy")
   substitutionsAsked    SubstitutionRequest[] @relation("AskedBy")
   substitutionsToAnswer SubstitutionRequest[] @relation("AskedTo")
+  cartHandoffs          CartHandoff[]
 }
 
 model VerificationToken {
@@ -126,8 +127,8 @@ model Scan {
   outputTokens Int     @default(0)
   costMicros   Int? // micro-dollars (1e-6 USD)
 
-  flaggedItems  PantryItem[]    @relation("FlaggedBy")
-  missReviews   MissReview[]
+  flaggedItems PantryItem[] @relation("FlaggedBy")
+  missReviews  MissReview[]
 
   @@index([storageType, createdAt])
 }
@@ -235,11 +236,12 @@ enum ListStatus {
 // One instance per shopping trip. At most one list is open (OPEN or SHOPPING)
 // at a time; anyone can add to it whenever. Past lists are kept as history.
 model GroceryList {
-  id          String            @id @default(cuid())
-  status      ListStatus        @default(OPEN)
-  createdAt   DateTime          @default(now())
-  completedAt DateTime?
-  items       GroceryListItem[]
+  id           String            @id @default(cuid())
+  status       ListStatus        @default(OPEN)
+  createdAt    DateTime          @default(now())
+  completedAt  DateTime?
+  items        GroceryListItem[]
+  cartHandoffs CartHandoff[]
 
   @@index([status])
 }
@@ -343,4 +345,41 @@ model DealMatch {
   fetchedAt     DateTime        @default(now())
 
   @@index([groceryItemId])
+}
+
+// ---------------------------------------------------------------------------
+// Carts (phase 2): the app fills a store cart, the shopper checks out
+// ---------------------------------------------------------------------------
+
+// Which store product to buy for a grocery. Keyed by fingerprint rather than
+// catalog item so hand-typed list items ("bananas") can be linked too.
+model StoreProduct {
+  id          String   @id @default(cuid())
+  retailer    String // cart adapter key, e.g. "walmart"
+  fingerprint String // normalized item identity, as on PantryItem
+  externalId  String // the retailer's product id (Walmart: item id)
+  title       String?
+  url         String?
+  updatedAt   DateTime @updatedAt
+
+  @@unique([retailer, fingerprint])
+}
+
+// One "open the store's cart" hand-off from a shopping list. confirmedAt is
+// set when the shopper says they checked out: the phase 2 success measure.
+model CartHandoff {
+  id          String      @id @default(cuid())
+  listId      String
+  list        GroceryList @relation(fields: [listId], references: [id], onDelete: Cascade)
+  retailer    String
+  url         String
+  lineCount   Int
+  unmatched   Int // list items left for the shopper to add by hand
+  itemIds     String[] // GroceryListItem ids that went into the cart
+  createdById String
+  createdBy   User        @relation(fields: [createdById], references: [id])
+  createdAt   DateTime    @default(now())
+  confirmedAt DateTime?
+
+  @@index([createdAt])
 }
