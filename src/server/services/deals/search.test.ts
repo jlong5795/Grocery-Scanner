@@ -1,14 +1,21 @@
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 
+import type { PrismaClient } from "../../../../generated/prisma";
+import { SCOPED_HOUSEHOLD } from "~/server/householdDb";
+
 import { addItem } from "~/server/services/lists";
-import { makeUser, resetDb, testDb } from "~/test/db";
+import { makeUser, resetDb, scopedTestDb, testDb } from "~/test/db";
 
 import { bestOffer, getFinalList, searchDeals } from "./search";
 import type { StoreAdapter, StoreOffer } from "./types";
 
-const db = testDb();
-afterAll(() => db.$disconnect());
-beforeEach(() => resetDb(db));
+const raw = testDb();
+let db: PrismaClient;
+afterAll(() => raw.$disconnect());
+beforeEach(async () => {
+  await resetDb(raw);
+  ({ db } = await scopedTestDb(raw));
+});
 
 const offer = (title: string, priceCents: number | null, department: string | null = null): StoreOffer => ({
   title,
@@ -30,8 +37,8 @@ describe("bestOffer", () => {
 describe("searchDeals + getFinalList", () => {
   it("groups by cheapest store then department, honoring pins", async () => {
     const jason = await makeUser(db, "Jason");
-    const kroger = await db.store.create({ data: { name: "Kroger", adapterKey: "k", priority: 0 } });
-    const aldi = await db.store.create({ data: { name: "Aldi", adapterKey: "a", priority: 1 } });
+    const kroger = await db.store.create({ data: { householdId: SCOPED_HOUSEHOLD, name: "Kroger", adapterKey: "k", priority: 0 } });
+    const aldi = await db.store.create({ data: { householdId: SCOPED_HOUSEHOLD, name: "Aldi", adapterKey: "a", priority: 1 } });
     const catalogs: Record<string, StoreOffer[]> = {
       k: [offer("Whole Milk", 399, "Dairy"), offer("Bananas", 59, "Produce")],
       a: [offer("Whole Milk", 289, "Dairy"), offer("Bananas", 49, "Produce")],
@@ -65,7 +72,7 @@ describe("searchDeals + getFinalList", () => {
 
   it("replaces an item's previous deals on re-search", async () => {
     const jason = await makeUser(db, "Jason");
-    await db.store.create({ data: { name: "Mock", adapterKey: "mock" } });
+    await db.store.create({ data: { householdId: SCOPED_HOUSEHOLD, name: "Mock", adapterKey: "mock" } });
     const { item } = await addItem(db, { label: "Eggs", addedById: jason.id });
     const { mockAdapter } = await import("./mock");
     await searchDeals(db, item.listId, () => mockAdapter());

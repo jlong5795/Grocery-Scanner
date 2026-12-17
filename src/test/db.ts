@@ -1,6 +1,7 @@
 import { execSync } from "node:child_process";
 
 import { PrismaClient } from "../../generated/prisma";
+import { householdDb } from "~/server/householdDb";
 
 /**
  * Integration tests run against a real Postgres database (TEST_DATABASE_URL,
@@ -34,4 +35,12 @@ export async function resetDb(db: PrismaClient) {
 
 export async function makeUser(db: PrismaClient, name: string) {
   return db.user.create({ data: { name, email: `${name.toLowerCase()}@example.com` } });
+}
+
+/** A fresh household and a client scoped to it, as the app's procedures get. */
+export async function scopedTestDb(raw: PrismaClient, name = "Test household") {
+  const household = await raw.household.create({
+    data: { name, inviteCode: Math.random().toString(36).slice(2, 12).toUpperCase() },
+  });
+  return { db: householdDb(raw, household.id), household };
 }

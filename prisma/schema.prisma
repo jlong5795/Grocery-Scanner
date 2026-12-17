@@ -1,8 +1,10 @@
 // Pantry Scanner data model. See the feature spec, section 4.
 //
-// One household with several members. Everyone shares one catalog, one set of
-// stores and one open shopping list, so there is no Household model; User exists
-// to say who did what (who added an item, who to ask about a substitute).
+// Each household has its own catalog, stores, lists and scans. Top-level
+// records carry householdId; their children (photos, detections, list items,
+// deal matches...) belong to a household through their parent. Queries made
+// through the household-scoped client (src/server/householdDb.ts) can only see
+// their own household's rows.
 
 generator client {
   provider = "prisma-client-js"
@@ -60,6 +62,7 @@ model User {
   checkedItems          GroceryListItem[]     @relation("CheckedBy")
   substitutionsAsked    SubstitutionRequest[] @relation("AskedBy")
   substitutionsToAnswer SubstitutionRequest[] @relation("AskedTo")
+  membership            Membership?
   cartHandoffs          CartHandoff[]
 }
 
@@ -69,6 +72,44 @@ model VerificationToken {
   expires    DateTime
 
   @@unique([identifier, token])
+}
+
+// ---------------------------------------------------------------------------
+// Households
+// ---------------------------------------------------------------------------
+
+model Household {
+  id         String   @id @default(cuid())
+  name       String
+  // Anyone with this code can join; regenerate it to stop old invites working.
+  inviteCode String   @unique
+  createdAt  DateTime @default(now())
+
+  members      Membership[]
+  scans        Scan[]
+  pantryItems  PantryItem[]
+  lists        GroceryList[]
+  stores       Store[]
+  products     StoreProduct[]
+  cartHandoffs CartHandoff[]
+}
+
+enum HouseholdRole {
+  OWNER
+  MEMBER
+}
+
+// A person belongs to one household at a time.
+model Membership {
+  id          String        @id @default(cuid())
+  householdId String
+  household   Household     @relation(fields: [householdId], references: [id], onDelete: Cascade)
+  userId      String        @unique
+  user        User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role        HouseholdRole @default(MEMBER)
+  createdAt   DateTime      @default(now())
+
+  @@index([householdId])
 }
 
 // A Web Push subscription for one browser on one device.
@@ -109,6 +150,8 @@ enum DetectionStatus {
 
 model Scan {
   id          String      @id @default(cuid())
+  householdId String
+  household   Household   @relation(fields: [householdId], references: [id], onDelete: Cascade)
   storageType StorageType // one scan covers every space of this type
   status      ScanStatus  @default(UPLOADING)
   error       String? // set when status = FAILED
@@ -130,7 +173,7 @@ model Scan {
   flaggedItems PantryItem[] @relation("FlaggedBy")
   missReviews  MissReview[]
 
-  @@index([storageType, createdAt])
+  @@index([householdId, storageType, createdAt])
 }
 
 model ScanPhoto {
@@ -178,7 +221,9 @@ enum ItemStatus {
 // Every item ever seen, whether or not it is in stock right now.
 model PantryItem {
   id                     String      @id @default(cuid())
-  fingerprint            String      @unique // one catalog entry per product, across storage types
+  householdId            String
+  household              Household   @relation(fields: [householdId], references: [id], onDelete: Cascade)
+  fingerprint            String // one catalog entry per product per household, across storage types
   storageType            StorageType // where it was last seen; updated if it moves
   displayName            String
   brand                  String?
@@ -200,7 +245,8 @@ model PantryItem {
   listItems   GroceryListItem[]
   missReviews MissReview[]
 
-  @@index([storageType, status])
+  @@unique([householdId, fingerprint])
+  @@index([householdId, storageType, status])
 }
 
 enum MissOutcome {
@@ -237,13 +283,15 @@ enum ListStatus {
 // at a time; anyone can add to it whenever. Past lists are kept as history.
 model GroceryList {
   id           String            @id @default(cuid())
+  householdId  String
+  household    Household         @relation(fields: [householdId], references: [id], onDelete: Cascade)
   status       ListStatus        @default(OPEN)
   createdAt    DateTime          @default(now())
   completedAt  DateTime?
   items        GroceryListItem[]
   cartHandoffs CartHandoff[]
 
-  @@index([status])
+  @@index([householdId, status])
 }
 
 model GroceryListItem {
@@ -308,6 +356,8 @@ model SubstitutionRequest {
 
 model Store {
   id          String       @id @default(cuid())
+  householdId String
+  household   Household    @relation(fields: [householdId], references: [id], onDelete: Cascade)
   name        String
   adapterKey  String // which store adapter to use, e.g. "flipp:Kroger" or "mock"
   priority    Int          @default(0) // lower = preferred when a tie needs breaking
@@ -354,21 +404,25 @@ model DealMatch {
 // Which store product to buy for a grocery. Keyed by fingerprint rather than
 // catalog item so hand-typed list items ("bananas") can be linked too.
 model StoreProduct {
-  id          String   @id @default(cuid())
+  id          String    @id @default(cuid())
+  householdId String
+  household   Household @relation(fields: [householdId], references: [id], onDelete: Cascade)
   retailer    String // cart adapter key, e.g. "walmart"
   fingerprint String // normalized item identity, as on PantryItem
   externalId  String // the retailer's product id (Walmart: item id)
   title       String?
   url         String?
-  updatedAt   DateTime @updatedAt
+  updatedAt   DateTime  @updatedAt
 
-  @@unique([retailer, fingerprint])
+  @@unique([householdId, retailer, fingerprint])
 }
 
 // One "open the store's cart" hand-off from a shopping list. confirmedAt is
 // set when the shopper says they checked out: the phase 2 success measure.
 model CartHandoff {
   id          String      @id @default(cuid())
+  householdId String
+  household   Household   @relation(fields: [householdId], references: [id], onDelete: Cascade)
   listId      String
   list        GroceryList @relation(fields: [listId], references: [id], onDelete: Cascade)
   retailer    String

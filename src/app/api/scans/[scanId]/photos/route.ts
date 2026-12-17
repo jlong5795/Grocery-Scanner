@@ -1,7 +1,6 @@
 import { NextResponse } from "next/server";
 
-import { auth } from "~/server/auth";
-import { db } from "~/server/db";
+import { currentHousehold } from "~/server/householdSession";
 import { photoUrl, savePhoto } from "~/server/services/storage";
 
 // Photos are downscaled in the browser before upload, so this is generous.
@@ -9,8 +8,10 @@ const MAX_BYTES = 4 * 1024 * 1024;
 const TYPES = new Set(["image/jpeg", "image/png"]);
 
 export async function POST(req: Request, { params }: { params: Promise<{ scanId: string }> }) {
-  const session = await auth();
-  if (!session?.user) return NextResponse.json({ error: "Sign in first." }, { status: 401 });
+  const current = await currentHousehold();
+  if (!current) return NextResponse.json({ error: "Sign in first." }, { status: 401 });
+  const { db } = current;
+  if (!db) return NextResponse.json({ error: "Join a household first." }, { status: 403 });
 
   const { scanId } = await params;
   const scan = await db.scan.findUnique({ where: { id: scanId } });

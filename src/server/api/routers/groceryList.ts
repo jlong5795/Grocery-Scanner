@@ -142,8 +142,9 @@ export const groceryListRouter = createTRPCRouter({
         pinnedStoreId: z.string().nullable().optional(),
       }),
     )
-    .mutation(({ ctx, input }) => {
+    .mutation(async ({ ctx, input }) => {
       const { itemId, ...data } = input;
+      if (data.pinnedStoreId) await ctx.db.store.findUniqueOrThrow({ where: { id: data.pinnedStoreId } });
       return ctx.db.groceryListItem.update({ where: { id: itemId }, data });
     }),
 

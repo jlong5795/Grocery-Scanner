@@ -1,7 +1,10 @@
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 
+import type { PrismaClient } from "../../../generated/prisma";
+import { SCOPED_HOUSEHOLD } from "~/server/householdDb";
+
 import type { RawDetection } from "~/server/domain/inventory";
-import { makeUser, resetDb, testDb } from "~/test/db";
+import { makeUser, resetDb, scopedTestDb, testDb } from "~/test/db";
 
 import {
   type DetectFn,
@@ -12,9 +15,13 @@ import {
   scanQualityReport,
 } from "./scans";
 
-const db = testDb();
-afterAll(() => db.$disconnect());
-beforeEach(() => resetDb(db));
+const raw = testDb();
+let db: PrismaClient;
+afterAll(() => raw.$disconnect());
+beforeEach(async () => {
+  await resetDb(raw);
+  ({ db } = await scopedTestDb(raw));
+});
 
 const box = { xMin: 0, yMin: 0, xMax: 100, yMax: 100 };
 const det = (fingerprint: string, confidence: number, name = fingerprint): Omit<RawDetection, "photoIndex"> => ({
@@ -38,7 +45,7 @@ const readPhoto = async () => ({ bytes: Buffer.from("x"), contentType: "image/jp
 async function scanWithPhotos(storageType: "DRY" | "REFRIGERATED", photos: number) {
   const user = await makeUser(db, `Scanner${Math.random().toString(36).slice(2, 6)}`);
   return db.scan.create({
-    data: {
+    data: { householdId: SCOPED_HOUSEHOLD,
       storageType,
       createdById: user.id,
       photos: { create: Array.from({ length: photos }, (_, i) => ({ url: `p/${i}.jpg`, width: 10, height: 10 })) },
@@ -65,7 +72,7 @@ describe("processScan", () => {
 
   it("matches detections to existing catalog items", async () => {
     const pb = await db.pantryItem.create({
-      data: { fingerprint: "jif creamy peanut butter", storageType: "DRY", displayName: "Jif Creamy" },
+      data: { householdId: SCOPED_HOUSEHOLD, fingerprint: "jif creamy peanut butter", storageType: "DRY", displayName: "Jif Creamy" },
     });
     const scan = await scanWithPhotos("DRY", 1);
     await processScan(db, scan.id, { readPhoto, detect: fakeDetect([[det("creamy peanut butter, jif", 0.75)]]) });
@@ -99,7 +106,7 @@ describe("reviewScan + finalizeScan", () => {
   it("updates the catalog and flags only unseen, un-ignored items of the scanned type", async () => {
     const make = (fingerprint: string, over: object = {}) =>
       db.pantryItem.create({
-        data: { fingerprint, storageType: "DRY", displayName: fingerprint, lastSeenAt: new Date(0), ...over },
+        data: { householdId: SCOPED_HOUSEHOLD, fingerprint, storageType: "DRY", displayName: fingerprint, lastSeenAt: new Date(0), ...over },
       });
     const seen = await make("jif peanut butter");
     const missing = await make("cheerios");
@@ -129,7 +136,7 @@ describe("reviewScan + finalizeScan", () => {
     expect((await byId(ignored.id)).status).toBe("IN_STOCK");
     expect((await byId(fridge.id)).status).toBe("IN_STOCK"); // not scanned today
     expect((await byId(moved.id)).storageType).toBe("DRY"); // seen in the pantry now
-    const rice = await db.pantryItem.findUniqueOrThrow({ where: { fingerprint: "tilda basmati rice" } });
+    const rice = await db.pantryItem.findFirstOrThrow({ where: { fingerprint: "tilda basmati rice" } });
     expect(rice.displayName).toBe("Tilda Basmati Rice");
     expect(rice.representativePhotoUrl).toBe("p/0.jpg");
     expect((await db.scan.findUniqueOrThrow({ where: { id: scan.id } })).status).toBe("FINALIZED");
@@ -137,7 +144,7 @@ describe("reviewScan + finalizeScan", () => {
 
   it("re-flags a snoozed item that is still missing", async () => {
     const snoozed = await db.pantryItem.create({
-      data: { fingerprint: "oregano", storageType: "DRY", displayName: "Oregano", status: "SNOOZED" },
+      data: { householdId: SCOPED_HOUSEHOLD, fingerprint: "oregano", storageType: "DRY", displayName: "Oregano", status: "SNOOZED" },
     });
     const scan = await scanWithPhotos("DRY", 1);
     await processScan(db, scan.id, { readPhoto, detect: fakeDetect([[det("jif", 0.95)]]) });
@@ -162,10 +169,10 @@ describe("scan metrics", () => {
 
   it("charges renames, rejects and still-have answers to the scan", async () => {
     const oats = await db.pantryItem.create({
-      data: { fingerprint: "rolled oats", storageType: "DRY", displayName: "Oats" },
+      data: { householdId: SCOPED_HOUSEHOLD, fingerprint: "rolled oats", storageType: "DRY", displayName: "Oats" },
     });
     const flour = await db.pantryItem.create({
-      data: { fingerprint: "flour", storageType: "DRY", displayName: "Flour" },
+      data: { householdId: SCOPED_HOUSEHOLD, fingerprint: "flour", storageType: "DRY", displayName: "Flour" },
     });
     const scan = await scanWithPhotos("DRY", 1);
     await processScan(db, scan.id, {

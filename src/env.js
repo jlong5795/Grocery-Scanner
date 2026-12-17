@@ -23,6 +23,12 @@ export const env = createEnv({
           .map((e) => e.trim().toLowerCase())
           .filter(Boolean),
       ),
+    // "true" lets anyone sign in and create or join a household. Off: only
+    // HOUSEHOLD_EMAILS and people already in a household can sign in.
+    ALLOW_SIGNUPS: z
+      .enum(["true", "false"])
+      .default("false")
+      .transform((v) => v === "true"),
     // "true" enables a passwordless email sign-in for local development. Ignored in production.
     AUTH_DEV_LOGIN: z
       .enum(["true", "false"])
@@ -62,6 +68,7 @@ export const env = createEnv({
     AUTH_GOOGLE_SECRET: process.env.AUTH_GOOGLE_SECRET,
     HOUSEHOLD_EMAILS: process.env.HOUSEHOLD_EMAILS,
     AUTH_DEV_LOGIN: process.env.AUTH_DEV_LOGIN,
+    ALLOW_SIGNUPS: process.env.ALLOW_SIGNUPS,
     DATABASE_URL: process.env.DATABASE_URL,
     ANTHROPIC_API_KEY: process.env.ANTHROPIC_API_KEY,
     VISION_MODEL: process.env.VISION_MODEL,

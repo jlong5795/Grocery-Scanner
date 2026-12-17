@@ -1,5 +1,6 @@
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
+import { SCOPED_HOUSEHOLD } from "~/server/householdDb";
 
 import { createTRPCRouter, protectedProcedure } from "~/server/api/trpc";
 import { ADAPTER_HELP, getAdapter } from "~/server/services/deals";
@@ -19,7 +20,7 @@ export const storeRouter = createTRPCRouter({
     .mutation(async ({ ctx, input }) => {
       const last = await ctx.db.store.aggregate({ _max: { priority: true } });
       return ctx.db.store.create({
-        data: { ...input, priority: (last._max.priority ?? -1) + 1 },
+        data: { ...input, householdId: SCOPED_HOUSEHOLD, priority: (last._max.priority ?? -1) + 1 },
       });
     }),
 

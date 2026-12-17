@@ -1,19 +1,26 @@
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 
-import { makeUser, resetDb, testDb } from "~/test/db";
+import type { PrismaClient } from "../../../../generated/prisma";
+import { SCOPED_HOUSEHOLD } from "~/server/householdDb";
+
+import { makeUser, resetDb, scopedTestDb, testDb } from "~/test/db";
 
 import { addItem } from "../lists";
 import { cartPreview, cartStats, confirmHandoff, createHandoff, linkProduct } from "./service";
 
-const db = testDb();
-afterAll(() => db.$disconnect());
-beforeEach(() => resetDb(db));
+const raw = testDb();
+let db: PrismaClient;
+afterAll(() => raw.$disconnect());
+beforeEach(async () => {
+  await resetDb(raw);
+  ({ db } = await scopedTestDb(raw));
+});
 
 describe("walmart cart", () => {
   it("links items once, builds a cart from linked ones and checks them off on confirm", async () => {
     const user = await makeUser(db, "Ana");
     const pb = await db.pantryItem.create({
-      data: { fingerprint: "jif creamy peanut butter", displayName: "Jif Creamy", storageType: "DRY", status: "OUT" },
+      data: { householdId: SCOPED_HOUSEHOLD, fingerprint: "jif creamy peanut butter", displayName: "Jif Creamy", storageType: "DRY", status: "OUT" },
     });
     const { item: pbLine } = await addItem(db, { label: "Jif Creamy", sourceItemId: pb.id, addedById: user.id });
     const { item: bananas } = await addItem(db, { label: "Bananas", quantity: "2", addedById: user.id });
@@ -53,11 +60,11 @@ describe("walmart cart", () => {
 
   it("counts weeks in a row of confirmed checkouts", async () => {
     const user = await makeUser(db, "Ana");
-    const list = await db.groceryList.create({ data: { status: "COMPLETE" } });
+    const list = await db.groceryList.create({ data: { householdId: SCOPED_HOUSEHOLD, status: "COMPLETE" } });
     const now = new Date("2026-12-17T12:00:00Z"); // a Thursday
     const at = (iso: string | null) =>
       db.cartHandoff.create({
-        data: { listId: list.id, retailer: "walmart", url: "u", lineCount: 1, unmatched: 0, createdById: user.id, confirmedAt: iso ? new Date(iso) : null },
+        data: { householdId: SCOPED_HOUSEHOLD, listId: list.id, retailer: "walmart", url: "u", lineCount: 1, unmatched: 0, createdById: user.id, confirmedAt: iso ? new Date(iso) : null },
       });
     await at("2026-12-01T12:00:00Z"); // week of Nov 30
     await at("2026-12-09T12:00:00Z"); // week of Dec 7

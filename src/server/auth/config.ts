@@ -19,6 +19,20 @@ export function isHouseholdEmail(email: string | null | undefined) {
   return !!email && env.HOUSEHOLD_EMAILS.includes(email.toLowerCase());
 }
 
+/**
+ * Who may sign in: anyone when ALLOW_SIGNUPS is on (they then create or join
+ * a household), otherwise only the allowlist and people already in a household.
+ */
+async function maySignIn(email: string | null | undefined) {
+  if (!email) return false;
+  if (env.ALLOW_SIGNUPS || isHouseholdEmail(email)) return true;
+  const user = await db.user.findUnique({
+    where: { email: email.toLowerCase() },
+    select: { membership: { select: { id: true } } },
+  });
+  return !!user?.membership;
+}
+
 const devLoginEnabled = env.AUTH_DEV_LOGIN && env.NODE_ENV !== "production";
 
 const providers: Provider[] = [GoogleProvider];
@@ -35,7 +49,7 @@ if (devLoginEnabled) {
           typeof credentials?.email === "string"
             ? credentials.email.trim().toLowerCase()
             : "";
-        if (!isHouseholdEmail(email)) return null;
+        if (!(await maySignIn(email))) return null;
         return db.user.upsert({
           where: { email },
           update: {},
@@ -53,8 +67,7 @@ export const authConfig = {
   session: { strategy: "jwt" },
   pages: { signIn: "/signin" },
   callbacks: {
-    // Only household members may sign in.
-    signIn: ({ user }) => isHouseholdEmail(user.email),
+    signIn: ({ user }) => maySignIn(user.email),
     session: ({ session, token }) => ({
       ...session,
       user: {

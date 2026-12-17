@@ -1,12 +1,19 @@
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 
-import { makeUser, resetDb, testDb } from "~/test/db";
+import type { PrismaClient } from "../../../generated/prisma";
+import { SCOPED_HOUSEHOLD } from "~/server/householdDb";
+
+import { makeUser, resetDb, scopedTestDb, testDb } from "~/test/db";
 
 import { addItem, finishTrip, getOpenList, getOrCreateOpenList, setChecked } from "./lists";
 
-const db = testDb();
-afterAll(() => db.$disconnect());
-beforeEach(() => resetDb(db));
+const raw = testDb();
+let db: PrismaClient;
+afterAll(() => raw.$disconnect());
+beforeEach(async () => {
+  await resetDb(raw);
+  ({ db } = await scopedTestDb(raw));
+});
 
 describe("open list", () => {
   it("creates a list on the first add and reuses it after", async () => {
@@ -39,9 +46,9 @@ describe("open list", () => {
 
   it("copies the catalog item's standing store pin onto the list item", async () => {
     const jason = await makeUser(db, "Jason");
-    const bakery = await db.store.create({ data: { name: "Bakery", adapterKey: "mock" } });
+    const bakery = await db.store.create({ data: { householdId: SCOPED_HOUSEHOLD, name: "Bakery", adapterKey: "mock" } });
     const bread = await db.pantryItem.create({
-      data: { fingerprint: "sourdough bread", storageType: "DRY", displayName: "Sourdough", preferredStoreId: bakery.id },
+      data: { householdId: SCOPED_HOUSEHOLD, fingerprint: "sourdough bread", storageType: "DRY", displayName: "Sourdough", preferredStoreId: bakery.id },
     });
 
     const { item } = await addItem(db, { label: "Sourdough", sourceItemId: bread.id, addedById: jason.id });
@@ -54,7 +61,7 @@ describe("checking items off", () => {
   it("restocks the catalog item, and un-checking puts it back to OUT", async () => {
     const jason = await makeUser(db, "Jason");
     const pb = await db.pantryItem.create({
-      data: { fingerprint: "jif peanut butter", storageType: "DRY", displayName: "Jif", status: "OUT" },
+      data: { householdId: SCOPED_HOUSEHOLD, fingerprint: "jif peanut butter", storageType: "DRY", displayName: "Jif", status: "OUT" },
     });
     const { item } = await addItem(db, { label: "Jif", sourceItemId: pb.id, addedById: jason.id });
 
@@ -72,7 +79,7 @@ describe("finishTrip", () => {
     const jason = await makeUser(db, "Jason");
     const sam = await makeUser(db, "Sam");
     const cereal = await db.pantryItem.create({
-      data: { fingerprint: "cheerios", storageType: "DRY", displayName: "Cheerios", status: "OUT" },
+      data: { householdId: SCOPED_HOUSEHOLD, fingerprint: "cheerios", storageType: "DRY", displayName: "Cheerios", status: "OUT" },
     });
     const bought = await addItem(db, { label: "Milk", addedById: jason.id });
     const carried = await addItem(db, { label: "Saffron", addedById: sam.id });

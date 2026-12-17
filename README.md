@@ -15,7 +15,7 @@ The feature spec lives in Claude Docs: **Pantry Scanner — Feature Spec**. This
 
 ## Stack
 
-Next.js 15 (App Router) · tRPC 11 · Prisma 6 + Postgres · NextAuth 5 (Google, invite-only allowlist) · Tailwind 4 · Anthropic SDK (Claude vision with structured output) · Web Push (`web-push`) · Vercel Blob (private) for photos · Vitest.
+Next.js 15 (App Router) · tRPC 11 · Prisma 6 + Postgres · NextAuth 5 (Google; households with invite codes) · Tailwind 4 · Anthropic SDK (Claude vision with structured output) · Web Push (`web-push`) · Vercel Blob (private) for photos · Vitest.
 
 ## Running locally
 
@@ -27,7 +27,7 @@ npx prisma migrate deploy
 npm run dev
 ```
 
-For local development without Google OAuth, set `AUTH_DEV_LOGIN="true"` and sign in with any address listed in `HOUSEHOLD_EMAILS`.
+For local development without Google OAuth, set `AUTH_DEV_LOGIN="true"` and sign in with any address listed in `HOUSEHOLD_EMAILS` (or any address at all with `ALLOW_SIGNUPS="true"`).
 
 Minimum `.env` for a local run: `DATABASE_URL`, `HOUSEHOLD_EMAILS`, `AUTH_DEV_LOGIN="true"`. Add `ANTHROPIC_API_KEY` to identify items in photos, VAPID keys (`npx web-push generate-vapid-keys`) for push, and `HOUSEHOLD_POSTAL_CODE` for Flipp deals. In Settings, add a store with source `mock` to try the shopping flow without Flipp.
 
@@ -53,6 +53,15 @@ The app fills a store cart; the shopper reviews it and checks out on the store's
 
 - **Walmart cart** (`/cart`, or *Order on Walmart* on the list). Link each list item to a Walmart product by pasting its product link (once: links are remembered by item). *Open Walmart* builds an add-to-cart link for every linked item; *Yes, I placed the order* checks those items off and counts toward "orders from the app's cart, weeks in a row". The add-to-cart link format in `src/server/services/carts/walmart.ts` is unverified: test it with real items. Each store lives behind its own adapter in `src/server/services/carts/`.
 - **Running low soon** (home screen). After three trips that bought an item, the app learns its typical rebuy interval and suggests it shortly before it's due.
+
+## Households (phase 3)
+
+Each household has its own catalog, stores, shopping lists, scans and photos. A person belongs to one household.
+
+- **Who can sign in.** With `ALLOW_SIGNUPS="false"` (the default), only `HOUSEHOLD_EMAILS` and people already in a household. With `"true"`, anyone with a Google account; they land on `/welcome` to start a household or join one.
+- **Joining.** Settings shows the household's invite code. The owner can issue a new code (the old one stops working) and remove members.
+- **Existing data.** The migration moves everything into one household and makes every existing user a member. Emails in `HOUSEHOLD_EMAILS` who sign in later join the oldest household automatically.
+- **How it's enforced.** tRPC procedures get a Prisma client scoped to the caller's household (`src/server/householdDb.ts`): every query on a household's rows is filtered to it, and child rows are filtered through their parent. Photo routes check the photo's scan the same way. `src/server/householdDb.test.ts` checks that one household can't read or change another's rows.
 
 ## Tests
 

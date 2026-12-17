@@ -1,4 +1,5 @@
 import { TRPCError } from "@trpc/server";
+import { SCOPED_HOUSEHOLD } from "~/server/householdDb";
 
 import type { PrismaClient } from "../../../../generated/prisma";
 import { bestMatch, normalizeFingerprint } from "~/server/domain/fingerprint";
@@ -67,11 +68,12 @@ export async function linkProduct(
   });
   const fingerprint = item.sourceItem?.fingerprint ?? normalizeFingerprint(item.label);
   const data = { externalId: ref.externalId, url: ref.url, title: input.title?.trim() || item.label };
-  return db.storeProduct.upsert({
-    where: { retailer_fingerprint: { retailer: input.retailer, fingerprint } },
-    update: data,
-    create: { retailer: input.retailer, fingerprint, ...data },
-  });
+  // findFirst + update/create rather than upsert: the unique key includes
+  // householdId, which the household-scoped client fills in.
+  const existing = await db.storeProduct.findFirst({ where: { retailer: input.retailer, fingerprint } });
+  return existing
+    ? db.storeProduct.update({ where: { id: existing.id }, data })
+    : db.storeProduct.create({ data: { householdId: SCOPED_HOUSEHOLD, retailer: input.retailer, fingerprint, ...data } });
 }
 
 export function unlinkProduct(db: PrismaClient, productId: string) {
@@ -89,6 +91,7 @@ export async function createHandoff(db: PrismaClient, retailer: string, userId: 
   const url = adapter.buildCartUrl(linked.map((l) => ({ externalId: l.product!.externalId, quantity: l.quantity })));
   return db.cartHandoff.create({
     data: {
+      householdId: SCOPED_HOUSEHOLD,
       listId,
       retailer,
       url,

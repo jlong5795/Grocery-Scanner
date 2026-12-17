@@ -116,10 +116,11 @@ export const pantryItemRouter = createTRPCRouter({
 
   setPreferredStore: protectedProcedure
     .input(z.object({ itemId: z.string(), storeId: z.string().nullable() }))
-    .mutation(({ ctx, input }) =>
-      ctx.db.pantryItem.update({
+    .mutation(async ({ ctx, input }) => {
+      if (input.storeId) await ctx.db.store.findUniqueOrThrow({ where: { id: input.storeId } });
+      return ctx.db.pantryItem.update({
         where: { id: input.itemId },
         data: { preferredStoreId: input.storeId },
-      }),
-    ),
+      });
+    }),
 });

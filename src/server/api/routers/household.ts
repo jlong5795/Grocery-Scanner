@@ -1,23 +1,50 @@
-import { createTRPCRouter, protectedProcedure } from "~/server/api/trpc";
-import { env } from "~/env";
+import { z } from "zod";
+
+import { authedProcedure, createTRPCRouter, protectedProcedure } from "~/server/api/trpc";
+import { db } from "~/server/db";
+import {
+  createHousehold,
+  joinHousehold,
+  regenerateInviteCode,
+  removeMember,
+} from "~/server/services/households";
 
 export const householdRouter = createTRPCRouter({
   me: protectedProcedure.query(({ ctx }) =>
-    ctx.db.user.findUniqueOrThrow({
+    db.user.findUniqueOrThrow({
       where: { id: ctx.session.user.id },
       select: { id: true, name: true, email: true },
     }),
   ),
 
-  /** Allowlisted emails and whether each has signed in yet. */
-  members: protectedProcedure.query(async ({ ctx }) => {
-    const users = await ctx.db.user.findMany({
-      where: { email: { in: env.HOUSEHOLD_EMAILS } },
-      select: { id: true, name: true, email: true, image: true },
+  /** The caller's household, its members, and (for everyone in it) the invite code. */
+  current: protectedProcedure.query(async ({ ctx }) => {
+    const household = await db.household.findUniqueOrThrow({
+      where: { id: ctx.householdId },
+      include: {
+        members: {
+          orderBy: { createdAt: "asc" },
+          include: { user: { select: { id: true, name: true, email: true, image: true } } },
+        },
+      },
     });
-    return env.HOUSEHOLD_EMAILS.map((email) => ({
-      email,
-      user: users.find((u) => u.email?.toLowerCase() === email) ?? null,
-    }));
+    const me = household.members.find((m) => m.userId === ctx.session.user.id);
+    return { ...household, isOwner: me?.role === "OWNER" };
   }),
+
+  create: authedProcedure
+    .input(z.object({ name: z.string().min(1).max(80) }))
+    .mutation(({ ctx, input }) => createHousehold(db, ctx.session.user.id, input.name)),
+
+  join: authedProcedure
+    .input(z.object({ code: z.string().min(4).max(40) }))
+    .mutation(({ ctx, input }) => joinHousehold(db, ctx.session.user.id, input.code)),
+
+  regenerateInvite: protectedProcedure.mutation(({ ctx }) =>
+    regenerateInviteCode(db, ctx.householdId, ctx.session.user.id),
+  ),
+
+  removeMember: protectedProcedure
+    .input(z.object({ userId: z.string() }))
+    .mutation(({ ctx, input }) => removeMember(db, ctx.householdId, ctx.session.user.id, input.userId)),
 });

@@ -11,8 +11,11 @@ import { initTRPC, TRPCError } from "@trpc/server";
 import superjson from "superjson";
 import { ZodError } from "zod";
 
+import { env } from "~/env";
 import { auth } from "~/server/auth";
 import { db } from "~/server/db";
+import { householdDb } from "~/server/householdDb";
+import { resolveHousehold } from "~/server/services/households";
 
 /**
  * 1. CONTEXT
@@ -111,14 +114,10 @@ const timingMiddleware = t.middleware(async ({ next, path }) => {
 export const publicProcedure = t.procedure.use(timingMiddleware);
 
 /**
- * Protected (authenticated) procedure
- *
- * If you want a query or mutation to ONLY be accessible to logged in users, use this. It verifies
- * the session is valid and guarantees `ctx.session.user` is not null.
- *
- * @see https://trpc.io/docs/procedures
+ * Signed in, whether or not they belong to a household yet. For creating or
+ * joining one; everything else uses protectedProcedure.
  */
-export const protectedProcedure = t.procedure
+export const authedProcedure = t.procedure
   .use(timingMiddleware)
   .use(({ ctx, next }) => {
     if (!ctx.session?.user) {
@@ -131,3 +130,15 @@ export const protectedProcedure = t.procedure
       },
     });
   });
+
+/**
+ * Signed in and in a household. `ctx.db` is scoped to that household, so a
+ * procedure can't read or change another household's data.
+ */
+export const protectedProcedure = authedProcedure.use(async ({ ctx, next }) => {
+  const householdId = await resolveHousehold(db, ctx.session.user, env.HOUSEHOLD_EMAILS);
+  if (!householdId) {
+    throw new TRPCError({ code: "FORBIDDEN", message: "Create or join a household first." });
+  }
+  return next({ ctx: { householdId, db: householdDb(db, householdId) } });
+});

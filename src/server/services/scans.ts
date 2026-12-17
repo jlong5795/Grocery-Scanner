@@ -1,4 +1,5 @@
 import { TRPCError } from "@trpc/server";
+import { SCOPED_HOUSEHOLD } from "~/server/householdDb";
 
 import type { MissOutcome, Prisma, PrismaClient } from "../../../generated/prisma";
 import { costMicros } from "~/server/domain/cost";
@@ -202,6 +203,7 @@ export async function finalizeScan(db: PrismaClient, scanId: string) {
 
       const item = await tx.pantryItem.create({
         data: {
+          householdId: SCOPED_HOUSEHOLD,
           fingerprint: d.fingerprint,
           storageType: scan.storageType,
           displayName: d.name,

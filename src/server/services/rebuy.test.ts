@@ -1,13 +1,20 @@
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 
-import { makeUser, resetDb, testDb } from "~/test/db";
+import type { PrismaClient } from "../../../generated/prisma";
+import { SCOPED_HOUSEHOLD } from "~/server/householdDb";
+
+import { makeUser, resetDb, scopedTestDb, testDb } from "~/test/db";
 
 import { addItem } from "./lists";
 import { rebuySuggestions, snoozeRebuy } from "./rebuy";
 
-const db = testDb();
-afterAll(() => db.$disconnect());
-beforeEach(() => resetDb(db));
+const raw = testDb();
+let db: PrismaClient;
+afterAll(() => raw.$disconnect());
+beforeEach(async () => {
+  await resetDb(raw);
+  ({ db } = await scopedTestDb(raw));
+});
 
 const day = (n: number) => new Date(Date.UTC(2026, 0, 1) + n * 86_400_000);
 
@@ -15,7 +22,7 @@ const day = (n: number) => new Date(Date.UTC(2026, 0, 1) + n * 86_400_000);
 async function bought(userId: string, items: { id: string; displayName: string }[], dates: Date[]) {
   for (const d of dates) {
     await db.groceryList.create({
-      data: {
+      data: { householdId: SCOPED_HOUSEHOLD,
         status: "COMPLETE",
         completedAt: d,
         items: {
@@ -30,7 +37,7 @@ describe("rebuySuggestions", () => {
   it("suggests items coming due, most urgent first, and skips ones already listed", async () => {
     const user = await makeUser(db, "Ana");
     const item = (name: string) =>
-      db.pantryItem.create({ data: { fingerprint: name, displayName: name, storageType: "REFRIGERATED" } });
+      db.pantryItem.create({ data: { householdId: SCOPED_HOUSEHOLD, fingerprint: name, displayName: name, storageType: "REFRIGERATED" } });
     const milk = await item("milk");
     const eggs = await item("eggs");
     const coffee = await item("coffee");

@@ -1,4 +1,5 @@
 import { TRPCError } from "@trpc/server";
+import { SCOPED_HOUSEHOLD } from "~/server/householdDb";
 
 import { Prisma, type PrismaClient } from "../../../generated/prisma";
 import { normalizeFingerprint } from "~/server/domain/fingerprint";
@@ -25,7 +26,7 @@ export async function getOrCreateOpenList(db: Db) {
   const existing = await getOpenList(db);
   if (existing) return existing;
   try {
-    return await db.groceryList.create({ data: { status: "OPEN" } });
+    return await db.groceryList.create({ data: { householdId: SCOPED_HOUSEHOLD, status: "OPEN" } });
   } catch (err) {
     // Someone else created it first; the partial unique index guarantees one.
     if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002") {
@@ -51,9 +52,17 @@ export interface AddItemInput {
  * with `duplicate: true` so the UI can say who added it.
  */
 export async function addItem(db: Db, input: AddItemInput) {
-  const list = await getOrCreateOpenList(db);
   const label = input.label.trim();
   if (!label) throw new TRPCError({ code: "BAD_REQUEST", message: "Item name is required." });
+  // Ids from the client must name this household's rows (the client may be
+  // household-scoped, in which case another household's id finds nothing).
+  if (input.sourceItemId && !(await db.pantryItem.findUnique({ where: { id: input.sourceItemId } }))) {
+    throw new TRPCError({ code: "NOT_FOUND", message: "That catalog item doesn't exist." });
+  }
+  if (input.pinnedStoreId && !(await db.store.findUnique({ where: { id: input.pinnedStoreId } }))) {
+    throw new TRPCError({ code: "NOT_FOUND", message: "That store doesn't exist." });
+  }
+  const list = await getOrCreateOpenList(db);
 
   const unchecked = await db.groceryListItem.findMany({
     where: { listId: list.id, checkedAt: null },

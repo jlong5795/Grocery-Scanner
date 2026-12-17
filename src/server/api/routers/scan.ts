@@ -1,5 +1,6 @@
 import { after } from "next/server";
 import { z } from "zod";
+import { SCOPED_HOUSEHOLD } from "~/server/householdDb";
 
 import { createTRPCRouter, protectedProcedure } from "~/server/api/trpc";
 import { finalizeScan, processScan, reviewScan, scanQualityReport } from "~/server/services/scans";
@@ -14,7 +15,7 @@ export const scanRouter = createTRPCRouter({
     .input(z.object({ storageType }))
     .mutation(({ ctx, input }) =>
       ctx.db.scan.create({
-        data: { storageType: input.storageType, createdById: ctx.session.user.id },
+        data: { householdId: SCOPED_HOUSEHOLD, storageType: input.storageType, createdById: ctx.session.user.id },
       }),
     ),
 
