@@ -124,3 +124,25 @@ export function bestMatch<T>(
   }
   return best;
 }
+
+/**
+ * Share of `label`'s words found in `fingerprint`: 1 when every word of a
+ * hand-typed list label ("peanut butter") appears in a product name ("jif
+ * creamy peanut butter"). Used where a generic label should match any product
+ * of that kind; "creamy peanut butter" still won't match "crunchy peanut butter".
+ */
+export function labelCoverage(label: string, fingerprint: string): number {
+  const ta = [...tokenSet(label)];
+  const tb = [...tokenSet(fingerprint)];
+  if (ta.length === 0 || tb.length === 0) return 0;
+  const usedB = new Set<number>();
+  let shared = 0;
+  for (const x of ta) {
+    const j = tb.findIndex((y, idx) => !usedB.has(idx) && tokensMatch(x, y));
+    if (j >= 0) {
+      usedB.add(j);
+      shared++;
+    }
+  }
+  return shared / ta.length;
+}

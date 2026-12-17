@@ -8,6 +8,8 @@ import { Camera, type CapturedPhoto } from "~/app/_components/camera";
 import { Crop } from "~/app/_components/crop";
 import { STORAGE_LABEL } from "~/app/_components/format";
 import { Badge, Button, Card, ErrorNote, LinkButton, PageHeader, Spinner } from "~/app/_components/ui";
+import { normalizeFingerprint } from "~/server/domain/fingerprint";
+import { compareHaul } from "~/server/domain/haul";
 import { type RouterOutputs, api } from "~/trpc/react";
 
 type Scan = RouterOutputs["scan"]["get"];
@@ -41,8 +43,9 @@ export default function ScanPage() {
     case "FINALIZED":
       return (
         <main className="flex flex-col gap-4 p-6">
-          <h1 className="text-2xl font-bold">Scan saved</h1>
-          <LinkButton href="/">Back home</LinkButton>
+          <h1 className="text-2xl font-bold">{scan.data.kind === "HAUL" ? "Haul saved" : "Scan saved"}</h1>
+          {scan.data.kind === "HAUL" && <LinkButton href="/list">See the list</LinkButton>}
+          <LinkButton variant={scan.data.kind === "HAUL" ? "secondary" : "primary"} href="/">Back home</LinkButton>
         </main>
       );
   }
@@ -94,7 +97,14 @@ function Capture({ scan }: { scan: Scan }) {
 
   return (
     <main className="flex flex-col gap-4 p-6">
-      <h1 className="text-2xl font-bold">Scan {STORAGE_LABEL[scan.storageType]}</h1>
+      <h1 className="text-2xl font-bold">
+        {scan.kind === "HAUL" ? "Photograph your groceries" : `Scan ${STORAGE_LABEL[scan.storageType]}`}
+      </h1>
+      {scan.kind === "HAUL" && (
+        <p className="text-muted">
+          Spread them out on the counter or table, labels up. A couple of photos is usually enough.
+        </p>
+      )}
       {error && <ErrorNote>{error}</ErrorNote>}
       <p className="text-muted">
         {uploaded} {uploaded === 1 ? "photo" : "photos"} uploaded
@@ -124,6 +134,21 @@ function Review({ scan }: { scan: Scan }) {
   const [error, setError] = useState<string | null>(null);
   const review = api.scan.review.useMutation();
   const finalize = api.scan.finalize.useMutation();
+  const finalizeHaul = api.scan.finalizeHaul.useMutation();
+  const isHaul = scan.kind === "HAUL";
+  const [got, setGot] = useState<Record<string, boolean>>({});
+  const haul = useMemo(() => {
+    if (!isHaul) return null;
+    const kept = scan.detections
+      .filter((d) => (decisions[d.id]?.action ?? (d.status === "REJECTED" ? "reject" : "confirm")) === "confirm")
+      .map((d) => {
+        const renamed = decisions[d.id]?.name;
+        return renamed && renamed !== d.name
+          ? { ...d, name: renamed, fingerprint: normalizeFingerprint(renamed), matchedItemId: null }
+          : d;
+      });
+    return compareHaul(scan.list?.items ?? [], kept);
+  }, [isHaul, scan.detections, scan.list, decisions]);
 
   const photos = useMemo(() => new Map(scan.photos.map((p) => [p.id, p])), [scan.photos]);
   const flagged = scan.detections.filter((d) => d.status === "PENDING_REVIEW");
@@ -137,6 +162,14 @@ function Review({ scan }: { scan: Scan }) {
     try {
       const list = Object.entries(decisions).map(([detectionId, d]) => ({ detectionId, ...d }));
       if (list.length > 0) await review.mutateAsync({ scanId: scan.id, decisions: list });
+      if (haul) {
+        const result = await finalizeHaul.mutateAsync({
+          scanId: scan.id,
+          missing: haul.missing.map((i) => ({ listItemId: i.id, got: !!got[i.id] })),
+        });
+        router.replace(result.stillNeeded > 0 ? "/list" : "/");
+        return;
+      }
       const result = await finalize.mutateAsync({ scanId: scan.id });
       router.replace(
         result.notSpotted > 0 ? `/review?type=${scan.storageType}` : `/?saved=${result.seen}`,
@@ -149,19 +182,33 @@ function Review({ scan }: { scan: Scan }) {
   return (
     <main className="flex flex-col gap-3 pb-28">
       <PageHeader
-        title="Check what we found"
+        title={isHaul ? "Check your haul" : "Check what we found"}
         action={
           <button className="text-base font-semibold text-brand" onClick={() => setShowAll((s) => !s)}>
             {showAll ? "Flagged only" : `Show all ${scan.detections.length}`}
           </button>
         }
       />
-      <p className="px-4 text-muted">
-        {scan.detections.length} items found in {STORAGE_LABEL[scan.storageType].toLowerCase()}.{" "}
-        {flagged.length > 0
-          ? `${flagged.length} need a quick look.`
-          : "Everything was identified confidently."}
-      </p>
+      {haul ? (
+        <HaulSummary
+          haul={haul}
+          hasList={!!scan.list}
+          got={got}
+          onGot={(id, value) => setGot((all) => ({ ...all, [id]: value }))}
+        />
+      ) : (
+        <p className="px-4 text-muted">
+          {scan.detections.length} items found in {STORAGE_LABEL[scan.storageType].toLowerCase()}.{" "}
+          {flagged.length > 0
+            ? `${flagged.length} need a quick look.`
+            : "Everything was identified confidently."}
+        </p>
+      )}
+      {haul && flagged.length > 0 && (
+        <h2 className="px-4 pt-2 text-lg font-bold">
+          {flagged.length === 1 ? "1 item needs" : `${flagged.length} items need`} a quick look
+        </h2>
+      )}
 
       <ul className="flex flex-col gap-2 px-4">
         {shown.map((d) => (
@@ -197,12 +244,94 @@ function Review({ scan }: { scan: Scan }) {
               : `Confirm the other ${undecided.length}`}
           </Button>
         ) : (
-          <Button size="lg" className="shadow-lg" disabled={finalize.isPending || review.isPending} onClick={() => void save()}>
-            {finalize.isPending ? "Saving…" : "Save scan"}
+          <Button
+            size="lg"
+            className="shadow-lg"
+            disabled={finalize.isPending || finalizeHaul.isPending || review.isPending}
+            onClick={() => void save()}
+          >
+            {finalize.isPending || finalizeHaul.isPending ? "Saving…" : isHaul ? "Save haul" : "Save scan"}
           </Button>
         )}
       </div>
     </main>
+  );
+}
+
+type Haul = ReturnType<typeof compareHaul<NonNullable<Scan["list"]>["items"][number], Detection>>;
+
+function HaulSummary({
+  haul,
+  hasList,
+  got,
+  onGot,
+}: {
+  haul: Haul;
+  hasList: boolean;
+  got: Record<string, boolean>;
+  onGot: (listItemId: string, got: boolean) => void;
+}) {
+  const listSize = haul.found.length + haul.missing.length;
+  return (
+    <div className="flex flex-col gap-3 px-4">
+      <p className="text-muted">
+        {hasList
+          ? `${haul.found.length} of ${listSize} list ${listSize === 1 ? "item" : "items"} spotted` +
+            (haul.extras.length > 0 ? `, plus ${haul.extras.length} not on the list.` : ".")
+          : "There's no recent list to check against, so everything here goes into your catalog."}
+      </p>
+
+      {haul.missing.length > 0 && (
+        <Card className="flex flex-col gap-3 border-2 border-warn">
+          <p className="font-semibold">Not in the photo</p>
+          <ul className="flex flex-col gap-3">
+            {haul.missing.map((i) => (
+              <li key={i.id} className="flex flex-col gap-2">
+                <span className="text-lg">{i.label}</span>
+                <div className="grid grid-cols-2 gap-2">
+                  <Button variant={got[i.id] ? "secondary" : "primary"} onClick={() => onGot(i.id, false)}>
+                    Still need it
+                  </Button>
+                  <Button variant={got[i.id] ? "primary" : "secondary"} onClick={() => onGot(i.id, true)}>
+                    Got it
+                  </Button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </Card>
+      )}
+
+      {haul.found.length > 0 && (
+        <Card className="flex flex-col gap-1">
+          <p className="font-semibold">On the list and here</p>
+          <ul className="flex flex-col gap-1">
+            {haul.found.map(({ item, detection }) => (
+              <li key={item.id} className="flex justify-between gap-2">
+                <span>✓ {item.label}</span>
+                {normalizeFingerprint(item.label) !== detection.fingerprint && (
+                  <span className="truncate text-sm text-muted">{detection.name}</span>
+                )}
+              </li>
+            ))}
+          </ul>
+        </Card>
+      )}
+
+      {haul.extras.length > 0 && (
+        <Card className="flex flex-col gap-1">
+          <p className="font-semibold">{hasList ? "Not on the list" : "In the photo"}</p>
+          <ul className="flex flex-col gap-1">
+            {haul.extras.map((d) => (
+              <li key={d.id} className="flex items-center justify-between gap-2">
+                <span>{d.name}</span>
+                {!d.matchedItemId && <Badge tone="muted">New</Badge>}
+              </li>
+            ))}
+          </ul>
+        </Card>
+      )}
+    </div>
   );
 }
 

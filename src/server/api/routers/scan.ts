@@ -10,6 +10,7 @@ import { env } from "~/env";
 import { db as rawDb } from "~/server/db";
 import { parseEncryptionKey } from "~/server/secrets";
 import { fundScan, refundScan } from "~/server/services/billing";
+import { finalizeHaul, haulListItems, haulSuggestion, startHaul } from "~/server/services/haul";
 import { visionDetector } from "~/server/services/vision";
 
 const storageType = z.enum(["REFRIGERATED", "DRY"]);
@@ -24,6 +25,12 @@ export const scanRouter = createTRPCRouter({
       }),
     ),
 
+  /** Start a haul check against the list just shopped (or none, if there isn't one). */
+  startHaul: protectedProcedure.mutation(({ ctx }) => startHaul(ctx.db, ctx.session.user.id)),
+
+  /** Whether the home screen should offer a haul check. */
+  haulSuggestion: protectedProcedure.query(({ ctx }) => haulSuggestion(ctx.db)),
+
   get: protectedProcedure.input(z.object({ scanId: z.string() })).query(async ({ ctx, input }) => {
     const scan = await ctx.db.scan.findUniqueOrThrow({
       where: { id: input.scanId },
@@ -35,8 +42,13 @@ export const scanRouter = createTRPCRouter({
         },
       },
     });
+    const haul = scan.kind === "HAUL" ? await haulListItems(ctx.db, scan) : null;
     return {
       ...scan,
+      list: haul && {
+        status: haul.list.status,
+        items: haul.items.map((i) => ({ id: i.id, label: i.label, sourceItemId: i.sourceItemId, checkedAt: i.checkedAt })),
+      },
       photos: scan.photos.map((p) => ({ ...p, src: p.deletedAt ? null : photoUrl(p.url) })),
     };
   }),
@@ -46,7 +58,7 @@ export const scanRouter = createTRPCRouter({
     const [fridge, dry] = await Promise.all(
       (["REFRIGERATED", "DRY"] as const).map((t) =>
         ctx.db.scan.findFirst({
-          where: { storageType: t, status: "FINALIZED" },
+          where: { storageType: t, status: "FINALIZED", kind: "PANTRY" },
           orderBy: { finalizedAt: "desc" },
           select: { finalizedAt: true },
         }),
@@ -108,6 +120,16 @@ export const scanRouter = createTRPCRouter({
   quality: protectedProcedure
     .input(z.object({ limit: z.number().int().min(1).max(100).default(20) }).optional())
     .query(({ ctx, input }) => scanQualityReport(ctx.db, input?.limit)),
+
+  /** Save a haul check: check off what's home, put what's missing back on the list. */
+  finalizeHaul: protectedProcedure
+    .input(
+      z.object({
+        scanId: z.string(),
+        missing: z.array(z.object({ listItemId: z.string(), got: z.boolean() })).max(500),
+      }),
+    )
+    .mutation(({ ctx, input }) => finalizeHaul(ctx.db, input.scanId, ctx.session.user.id, input.missing)),
 
   /** Commit catalog updates and compute the "not spotted" list. */
   finalize: protectedProcedure

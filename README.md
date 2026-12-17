@@ -54,6 +54,19 @@ The app fills a store cart; the shopper reviews it and checks out on the store's
 - **Walmart cart** (`/cart`, or *Order on Walmart* on the list). Link each list item to a Walmart product by pasting its product link (once: links are remembered by item). *Open Walmart* builds an add-to-cart link for every linked item; *Yes, I placed the order* checks those items off and counts toward "orders from the app's cart, weeks in a row". The add-to-cart link format in `src/server/services/carts/walmart.ts` is unverified: test it with real items. Each store lives behind its own adapter in `src/server/services/carts/`.
 - **Running low soon** (home screen). After three trips that bought an item, the app learns its typical rebuy interval and suggests it shortly before it's due.
 
+## Haul check
+
+After a shop, Home offers **Check your haul** (or Scan → *Groceries you just bought*). Photograph what came home;
+the app compares it with the open list, or a trip finished in the last 3 days:
+
+- items in the photo that were on the list are checked off (a hand-typed line gets linked to the product);
+- items not in the photo go back on the list unless you say you got them;
+- anything else goes into the catalog, new items filed as fridge or pantry by a best guess;
+- a Walmart cart sent from that list counts as ordered.
+
+A haul never marks pantry items as missing, and a second haul on the same list only asks about what's still to buy
+or was bought since the first. Matching lives in `src/server/domain/haul.ts`.
+
 ## Households (phase 3)
 
 Each household has its own catalog, stores, shopping lists, scans and photos. A person belongs to one household.

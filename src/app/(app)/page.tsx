@@ -22,6 +22,10 @@ export default function HomePage() {
   const start = api.scan.start.useMutation({
     onSuccess: (scan) => router.push(`/scan/${scan.id}`),
   });
+  const startHaul = api.scan.startHaul.useMutation({
+    onSuccess: (scan) => router.push(`/scan/${scan.id}`),
+  });
+  const haulSuggestion = api.scan.haulSuggestion.useQuery();
 
   const toBuy = openList.data?.items.filter((i) => !i.checkedAt).length ?? 0;
 
@@ -39,6 +43,18 @@ export default function HomePage() {
           </Card>
         </Link>
       ))}
+
+      {haulSuggestion.data && (
+        <Card className="flex flex-col gap-2 border-2 border-brand">
+          <p className="text-lg font-bold">Groceries home?</p>
+          <p className="text-muted">
+            Take a photo of what you bought. We&apos;ll check it against the list and put anything missing back on it.
+          </p>
+          <Button disabled={startHaul.isPending} onClick={() => startHaul.mutate()}>
+            Check your haul
+          </Button>
+        </Card>
+      )}
 
       <div className="grid grid-cols-2 gap-3">
         {TYPES.map((t) => {
@@ -78,7 +94,7 @@ export default function HomePage() {
 
       <QuickAdd />
 
-      {start.error && <ErrorNote>{start.error.message}</ErrorNote>}
+      {(start.error ?? startHaul.error) && <ErrorNote>{(start.error ?? startHaul.error)!.message}</ErrorNote>}
 
       <div className="bottom-safe fixed inset-x-0 bottom-16 z-10 mx-auto max-w-lg px-4 pb-3">
         {choosing ? (
@@ -94,6 +110,9 @@ export default function HomePage() {
                 {STORAGE_LABEL[t]} <span className="font-normal opacity-80">· {STORAGE_HINT[t]}</span>
               </Button>
             ))}
+            <Button size="lg" variant="secondary" disabled={startHaul.isPending} onClick={() => startHaul.mutate()}>
+              Groceries you just bought <span className="font-normal opacity-80">· checks them against the list</span>
+            </Button>
             <Button variant="ghost" onClick={() => setChoosing(false)}>
               Cancel
             </Button>

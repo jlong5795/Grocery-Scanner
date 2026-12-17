@@ -160,65 +160,96 @@ export async function reviewScan(db: PrismaClient, scanId: string, decisions: Re
   );
 }
 
+type Tx = Prisma.TransactionClient;
+type ScanWithDetections = Prisma.ScanGetPayload<{ include: { detections: { include: { photo: true } } } }>;
+type ConfirmedDetection = ScanWithDetections["detections"][number];
+
+/** Load a scan for saving, refusing one that isn't ready. */
+export async function scanForFinalize(tx: Tx, scanId: string): Promise<ScanWithDetections> {
+  const scan = await tx.scan.findUniqueOrThrow({
+    where: { id: scanId },
+    include: { detections: { include: { photo: true } } },
+  });
+  if (scan.status !== "REVIEW") {
+    throw new TRPCError({ code: "BAD_REQUEST", message: "This scan isn't awaiting review." });
+  }
+  if (scan.detections.some((d) => d.status === "PENDING_REVIEW")) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: "Confirm or reject every flagged item before saving.",
+    });
+  }
+  return scan;
+}
+
+/**
+ * Confirmed detections update the catalog: matched items are back in stock,
+ * unknown ones become new catalog items. `storageFor` says where an item
+ * lives (null = leave an existing item where it is). Returns the catalog item
+ * each confirmed detection resolved to.
+ */
+export async function applyConfirmedDetections(
+  tx: Tx,
+  scan: ScanWithDetections,
+  now: Date,
+  storageFor: (d: ConfirmedDetection, existing: boolean) => "REFRIGERATED" | "DRY" | null,
+) {
+  const seen = new Set<string>();
+  const resolved = new Map<string, string>();
+  let created = 0;
+  const catalog = await tx.pantryItem.findMany({ select: { id: true, fingerprint: true } });
+
+  for (const d of scan.detections.filter((x) => x.status === "CONFIRMED")) {
+    // Re-match: the catalog may have changed since processing, or an earlier
+    // detection in this loop may have just created the item.
+    const itemId = d.matchedItemId ?? bestMatch(d.fingerprint, catalog, (c) => c.fingerprint)?.item.id;
+
+    if (itemId) {
+      if (!seen.has(itemId)) {
+        const storageType = storageFor(d, true);
+        await tx.pantryItem.update({
+          where: { id: itemId },
+          data: { lastSeenAt: now, status: "IN_STOCK", ...(storageType ? { storageType } : {}) },
+        });
+      }
+      seen.add(itemId);
+      resolved.set(d.id, itemId);
+      if (!d.matchedItemId) {
+        await tx.detection.update({ where: { id: d.id }, data: { matchedItemId: itemId } });
+      }
+      continue;
+    }
+
+    const item = await tx.pantryItem.create({
+      data: {
+        householdId: SCOPED_HOUSEHOLD,
+        fingerprint: d.fingerprint,
+        storageType: storageFor(d, false) ?? scan.storageType,
+        displayName: d.name,
+        brand: d.brand,
+        category: d.category,
+        lastSeenAt: now,
+        status: "IN_STOCK",
+        representativePhotoUrl: d.photo.url,
+      },
+    });
+    catalog.push({ id: item.id, fingerprint: item.fingerprint });
+    seen.add(item.id);
+    resolved.set(d.id, item.id);
+    created++;
+    await tx.detection.update({ where: { id: d.id }, data: { matchedItemId: item.id } });
+  }
+  return { seen, resolved, created };
+}
+
 export async function finalizeScan(db: PrismaClient, scanId: string) {
   return db.$transaction(async (tx) => {
-    const scan = await tx.scan.findUniqueOrThrow({
-      where: { id: scanId },
-      include: { detections: { include: { photo: true } } },
-    });
-    if (scan.status !== "REVIEW") {
-      throw new TRPCError({ code: "BAD_REQUEST", message: "This scan isn't awaiting review." });
+    const scan = await scanForFinalize(tx, scanId);
+    if (scan.kind !== "PANTRY") {
+      throw new TRPCError({ code: "BAD_REQUEST", message: "Save a haul check from its own screen." });
     }
-    if (scan.detections.some((d) => d.status === "PENDING_REVIEW")) {
-      throw new TRPCError({
-        code: "BAD_REQUEST",
-        message: "Confirm or reject every flagged item before saving.",
-      });
-    }
-
     const now = new Date();
-    const seen = new Set<string>();
-    let created = 0;
-    const catalog = await tx.pantryItem.findMany({ select: { id: true, fingerprint: true } });
-
-    for (const d of scan.detections.filter((x) => x.status === "CONFIRMED")) {
-      // Re-match: the catalog may have changed since processing, or an earlier
-      // detection in this loop may have just created the item.
-      const itemId =
-        d.matchedItemId ?? bestMatch(d.fingerprint, catalog, (c) => c.fingerprint)?.item.id;
-
-      if (itemId) {
-        if (!seen.has(itemId)) {
-          await tx.pantryItem.update({
-            where: { id: itemId },
-            data: { lastSeenAt: now, status: "IN_STOCK", storageType: scan.storageType },
-          });
-        }
-        seen.add(itemId);
-        if (!d.matchedItemId) {
-          await tx.detection.update({ where: { id: d.id }, data: { matchedItemId: itemId } });
-        }
-        continue;
-      }
-
-      const item = await tx.pantryItem.create({
-        data: {
-          householdId: SCOPED_HOUSEHOLD,
-          fingerprint: d.fingerprint,
-          storageType: scan.storageType,
-          displayName: d.name,
-          brand: d.brand,
-          category: d.category,
-          lastSeenAt: now,
-          status: "IN_STOCK",
-          representativePhotoUrl: d.photo.url,
-        },
-      });
-      catalog.push({ id: item.id, fingerprint: item.fingerprint });
-      seen.add(item.id);
-      created++;
-      await tx.detection.update({ where: { id: d.id }, data: { matchedItemId: item.id } });
-    }
+    const { seen, created } = await applyConfirmedDetections(tx, scan, now, () => scan.storageType);
 
     const candidates = await tx.pantryItem.findMany({
       where: { storageType: scan.storageType },
@@ -273,6 +304,7 @@ export async function scanQualityReport(db: PrismaClient, limit = 20) {
     summarizeScan({
       id: s.id,
       storageType: s.storageType,
+      kind: s.kind,
       finalizedAt: s.finalizedAt,
       photoCount: s._count.photos,
       model: s.model,

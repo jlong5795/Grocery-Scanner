@@ -53,7 +53,7 @@ export default function CartPage() {
           <Card className="flex flex-col gap-2 border-2 border-brand">
             <p className="font-semibold">Did you check out on {STORE}?</p>
             <p className="text-sm text-muted">
-              {pending.data.lineCount} {pending.data.lineCount === 1 ? "item" : "items"} went into the cart. Saying yes checks them off the list.
+              {pending.data.lineCount} {pending.data.lineCount === 1 ? "item" : "items"} went into the cart. Saying yes checks them off the list. Or wait until it arrives and check your haul from the home screen.
             </p>
             <div className="flex gap-2">
               <Button disabled={confirm.isPending} onClick={() => confirm.mutate({ handoffId: pending.data!.id })}>

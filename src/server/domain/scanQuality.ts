@@ -12,6 +12,7 @@ import { AUTO_ACCEPT_CONFIDENCE } from "./inventory";
 export interface ScanForQuality {
   id: string;
   storageType: "REFRIGERATED" | "DRY";
+  kind?: "PANTRY" | "HAUL";
   finalizedAt: Date | null;
   photoCount: number;
   model: string | null;
@@ -23,6 +24,7 @@ export interface ScanForQuality {
 export interface ScanQuality {
   id: string;
   storageType: ScanForQuality["storageType"];
+  kind: "PANTRY" | "HAUL";
   finalizedAt: Date | null;
   model: string | null;
   photos: number;
@@ -46,6 +48,7 @@ export function summarizeScan(scan: ScanForQuality): ScanQuality {
   return {
     id: scan.id,
     storageType: scan.storageType,
+    kind: scan.kind ?? "PANTRY",
     finalizedAt: scan.finalizedAt,
     model: scan.model,
     photos: scan.photoCount,

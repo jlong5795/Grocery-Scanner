@@ -57,10 +57,13 @@ function EditableList({ list }: { list: OpenList }) {
         <QuickAdd />
       </div>
       <ul className="flex flex-col gap-2 px-4">
-        {list.items.map((item) => (
-          <ListRow key={item.id} item={item} />
-        ))}
+        {list.items
+          .filter((item) => !item.checkedAt)
+          .map((item) => (
+            <ListRow key={item.id} item={item} />
+          ))}
       </ul>
+      <GotSection items={list.items.filter((item) => item.checkedAt)} />
       {start.error && <div className="px-4"><ErrorNote>{start.error.message}</ErrorNote></div>}
       <div className="bottom-safe fixed inset-x-0 bottom-16 z-10 mx-auto max-w-lg px-4 pb-3">
         <Button
@@ -73,6 +76,34 @@ function EditableList({ list }: { list: OpenList }) {
         </Button>
       </div>
     </main>
+  );
+}
+
+/** Bought already (checked off by an order or a haul check), kept out of the way. */
+function GotSection({ items }: { items: OpenList["items"] }) {
+  const utils = api.useUtils();
+  const uncheck = api.groceryList.checkItem.useMutation({
+    onSuccess: () => utils.groceryList.getOpen.invalidate(),
+  });
+  if (items.length === 0) return null;
+  return (
+    <details className="px-4">
+      <summary className="cursor-pointer py-2 font-semibold text-muted">Got {items.length}</summary>
+      <ul className="flex flex-col gap-1">
+        {items.map((item) => (
+          <li key={item.id} className="flex items-center justify-between gap-2 py-1">
+            <span className="text-muted line-through">{item.label}</span>
+            <button
+              className="text-sm font-semibold text-brand"
+              disabled={uncheck.isPending}
+              onClick={() => uncheck.mutate({ itemId: item.id, checked: false })}
+            >
+              Still need it
+            </button>
+          </li>
+        ))}
+      </ul>
+    </details>
   );
 }
 

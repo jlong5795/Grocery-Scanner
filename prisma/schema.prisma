@@ -142,6 +142,13 @@ enum StorageType {
   DRY // pantry, cabinets, anywhere shelf-stable
 }
 
+/// PANTRY: a walk through the fridge or cupboards. HAUL: the groceries just
+/// bought, checked against the list they were bought from.
+enum ScanKind {
+  PANTRY
+  HAUL
+}
+
 enum ScanStatus {
   UPLOADING
   PROCESSING
@@ -157,15 +164,18 @@ enum DetectionStatus {
 }
 
 model Scan {
-  id          String      @id @default(cuid())
+  id          String       @id @default(cuid())
   householdId String
-  household   Household   @relation(fields: [householdId], references: [id], onDelete: Cascade)
-  storageType StorageType // one scan covers every space of this type
-  status      ScanStatus  @default(UPLOADING)
+  household   Household    @relation(fields: [householdId], references: [id], onDelete: Cascade)
+  storageType StorageType // one scan covers every space of this type (a haul spans both: DRY is a placeholder)
+  kind        ScanKind     @default(PANTRY)
+  listId      String? // HAUL: the list the groceries were bought from
+  list        GroceryList? @relation(fields: [listId], references: [id], onDelete: SetNull)
+  status      ScanStatus   @default(UPLOADING)
   error       String? // set when status = FAILED
   createdById String
-  createdBy   User        @relation(fields: [createdById], references: [id])
-  createdAt   DateTime    @default(now())
+  createdBy   User         @relation(fields: [createdById], references: [id])
+  createdAt   DateTime     @default(now())
   finalizedAt DateTime?
   photos      ScanPhoto[]
   detections  Detection[]
@@ -299,6 +309,7 @@ model GroceryList {
   completedAt  DateTime?
   items        GroceryListItem[]
   cartHandoffs CartHandoff[]
+  hauls        Scan[]
 
   @@index([householdId, status])
 }

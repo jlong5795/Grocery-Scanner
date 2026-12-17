@@ -34,7 +34,7 @@ export function ScanQualitySection() {
               <li key={r.id} className="flex flex-col gap-0.5 py-2">
                 <div className="flex justify-between gap-2">
                   <span className="font-semibold">
-                    {STORAGE_LABEL[r.storageType]} · {r.finalizedAt?.toLocaleDateString()}
+                    {r.kind === "HAUL" ? "Haul" : STORAGE_LABEL[r.storageType]} · {r.finalizedAt?.toLocaleDateString()}
                   </span>
                   <span className={r.corrections > 3 ? "font-semibold text-danger" : ""}>
                     {r.corrections} {r.corrections === 1 ? "correction" : "corrections"}
