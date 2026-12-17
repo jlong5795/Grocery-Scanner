@@ -63,6 +63,18 @@ Each household has its own catalog, stores, shopping lists, scans and photos. A 
 - **Existing data.** The migration moves everything into one household and makes every existing user a member. Emails in `HOUSEHOLD_EMAILS` who sign in later join the oldest household automatically.
 - **How it's enforced.** tRPC procedures get a Prisma client scoped to the caller's household (`src/server/householdDb.ts`): every query on a household's rows is filtered to it, and child rows are filtered through their parent. Photo routes check the photo's scan the same way. `src/server/householdDb.test.ts` checks that one household can't read or change another's rows.
 
+## Paying for scans, privacy (phase 3)
+
+- **Who pays.** A household either adds its own Anthropic API key (Settings → Scanning; checked, then stored
+  AES-256-GCM encrypted with `APP_ENCRYPTION_KEY`, e.g. `openssl rand -hex 32`) or spends scan credits: one per
+  photo, refunded if the scan fails. New households get `FREE_SCAN_CREDITS` (default 30). The household the app
+  had before households existed, and any created through `HOUSEHOLD_EMAILS`, is exempt and uses the server's key.
+  Credits are an append-only ledger (`CreditEntry`); there is no payment flow yet.
+- **Photos.** Set `PHOTO_RETENTION_DAYS` to delete kitchen photos that many days after a scan is finished.
+  Settings → Privacy deletes all photos now, and lets the owner delete the whole household.
+- **Privacy policy.** `/privacy` is a draft that matches what the code does. Review it before opening sign-ups.
+- **Flipp deals** are an unofficial source: they are off when `ALLOW_SIGNUPS=true`, unless `DEALS_FLIPP=true`.
+
 ## Tests
 
 ```bash

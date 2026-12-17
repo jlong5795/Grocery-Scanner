@@ -1,10 +1,10 @@
 import "server-only";
 
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 
-import { get, put } from "@vercel/blob";
+import { del, get, put } from "@vercel/blob";
 
 import { env } from "~/env";
 
@@ -61,4 +61,14 @@ export async function readPhoto(
 /** URL the app uses to display a stored photo. */
 export function photoUrl(key: string | null | undefined): string | null {
   return key ? `/api/photos/${key}` : null;
+}
+
+/** Remove a photo from storage. Missing files are fine: the goal is that it's gone. */
+export async function deletePhoto(key: string): Promise<void> {
+  if (key.includes("..")) return;
+  if (useBlob()) {
+    await del(key);
+    return;
+  }
+  await rm(path.join(LOCAL_ROOT, key), { force: true });
 }

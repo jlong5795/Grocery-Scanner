@@ -8,10 +8,12 @@ import { type DetectResult, type PhotoInput, detectWithModel, friendlyError } fr
 
 export type { DetectResult, PhotoInput } from "./vision-core";
 
-let client: Anthropic | undefined;
-function getClient() {
-  client ??= new Anthropic();
-  return client;
+let serverClient: Anthropic | undefined;
+function getClient(apiKey: string | null) {
+  // A household's own key gets its own client; the server key's is shared.
+  if (apiKey) return new Anthropic({ apiKey });
+  serverClient ??= new Anthropic();
+  return serverClient;
 }
 
 /**
@@ -40,18 +42,30 @@ function fakeDetect(photo: PhotoInput, known: readonly string[]): DetectResult {
   return { detections, usage: { model: "fake", inputTokens: 1500, outputTokens: 300 } };
 }
 
-/** The app's vision call: the server key and the configured model. */
-export async function detectItemsInPhoto(
-  photo: PhotoInput,
-  knownFingerprints: readonly string[],
-): Promise<DetectResult> {
-  if (env.VISION_MODEL === "fake" && env.NODE_ENV !== "production") return fakeDetect(photo, knownFingerprints);
-  if (!env.ANTHROPIC_API_KEY) {
-    throw new Error("Item recognition isn't set up: ANTHROPIC_API_KEY is missing on the server.");
-  }
+/**
+ * The app's vision call with the configured model, on the household's own
+ * Anthropic key when it has one, else the server's.
+ */
+export function visionDetector(apiKey: string | null) {
+  return async (photo: PhotoInput, knownFingerprints: readonly string[]): Promise<DetectResult> => {
+    if (env.VISION_MODEL === "fake" && env.NODE_ENV !== "production") return fakeDetect(photo, knownFingerprints);
+    if (!apiKey && !env.ANTHROPIC_API_KEY) {
+      throw new Error("Item recognition isn't set up: ANTHROPIC_API_KEY is missing on the server.");
+    }
+    try {
+      return await detectWithModel(getClient(apiKey), env.VISION_MODEL, photo, knownFingerprints);
+    } catch (err) {
+      throw friendlyError(err, apiKey ? "your" : "the server's");
+    }
+  };
+}
+
+/** Check a key works before saving it: one free models lookup, no tokens. */
+export async function checkAnthropicKey(apiKey: string) {
+  if (env.VISION_MODEL === "fake" && env.NODE_ENV !== "production") return;
   try {
-    return await detectWithModel(getClient(), env.VISION_MODEL, photo, knownFingerprints);
+    await new Anthropic({ apiKey }).models.retrieve(env.VISION_MODEL);
   } catch (err) {
-    throw friendlyError(err);
+    throw friendlyError(err, "that");
   }
 }

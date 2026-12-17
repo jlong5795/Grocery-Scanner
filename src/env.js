@@ -38,6 +38,15 @@ export const env = createEnv({
     // Read by the Anthropic SDK directly; listed here so a missing key is visible at startup.
     ANTHROPIC_API_KEY: z.string().optional(),
     VISION_MODEL: z.string().default("claude-opus-5"),
+    // 32 bytes, base64 or hex. Needed for households to save their own Anthropic key.
+    APP_ENCRYPTION_KEY: z.string().optional(),
+    // Scan credits (one per photo) a new household starts with. 0 = none.
+    FREE_SCAN_CREDITS: z.coerce.number().int().min(0).default(30),
+    // Delete scan photos older than this many days (checked when a scan is saved). Unset = keep.
+    PHOTO_RETENTION_DAYS: z.coerce.number().int().positive().optional(),
+    // Flipp weekly-ad deals use an unofficial endpoint. Default: on for a private
+    // deployment, off once sign-ups are open. "true"/"false" overrides.
+    DEALS_FLIPP: z.enum(["true", "false"]).optional(),
     // Vercel Blob for scan photos. Without it, photos are written to ./.data/uploads (dev only).
     BLOB_READ_WRITE_TOKEN: z.string().optional(),
     VAPID_PRIVATE_KEY: z.string().optional(),
@@ -72,6 +81,10 @@ export const env = createEnv({
     DATABASE_URL: process.env.DATABASE_URL,
     ANTHROPIC_API_KEY: process.env.ANTHROPIC_API_KEY,
     VISION_MODEL: process.env.VISION_MODEL,
+    APP_ENCRYPTION_KEY: process.env.APP_ENCRYPTION_KEY,
+    FREE_SCAN_CREDITS: process.env.FREE_SCAN_CREDITS,
+    PHOTO_RETENTION_DAYS: process.env.PHOTO_RETENTION_DAYS,
+    DEALS_FLIPP: process.env.DEALS_FLIPP,
     BLOB_READ_WRITE_TOKEN: process.env.BLOB_READ_WRITE_TOKEN,
     VAPID_PRIVATE_KEY: process.env.VAPID_PRIVATE_KEY,
     VAPID_SUBJECT: process.env.VAPID_SUBJECT,

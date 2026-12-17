@@ -44,11 +44,13 @@ export async function resolveHousehold(
     await db.membership.create({ data: { userId: user.id, householdId: oldest.id } });
     return oldest.id;
   }
+  // The allowlist is the app's original household: it scans without credits.
   const created = await createHousehold(db, user.id, "Our household");
+  await db.household.update({ where: { id: created.id }, data: { billingExempt: true } });
   return created.id;
 }
 
-export async function createHousehold(db: PrismaClient, userId: string, name: string) {
+export async function createHousehold(db: PrismaClient, userId: string, name: string, freeCredits = 0) {
   const trimmed = name.trim();
   if (!trimmed) throw new TRPCError({ code: "BAD_REQUEST", message: "Give your household a name." });
   if (await db.membership.findUnique({ where: { userId } })) {
@@ -59,6 +61,7 @@ export async function createHousehold(db: PrismaClient, userId: string, name: st
       name: trimmed.slice(0, 80),
       inviteCode: newInviteCode(),
       members: { create: { userId, role: "OWNER" } },
+      credits: freeCredits > 0 ? { create: { delta: freeCredits, reason: "GRANT", note: "Welcome credits" } } : undefined,
     },
   });
 }

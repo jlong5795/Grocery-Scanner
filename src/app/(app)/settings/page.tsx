@@ -1,8 +1,10 @@
 import { signOut } from "~/server/auth";
 
+import { BillingSection } from "./billing";
 import { CatalogSection } from "./catalog";
 import { MembersSection } from "./members";
 import { NotificationsSection } from "./notifications";
+import { PrivacySection } from "./privacy";
 import { ScanQualitySection } from "./scan-quality";
 import { StoresSection } from "./stores";
 
@@ -15,6 +17,8 @@ export default function SettingsPage() {
       <CatalogSection />
       <ScanQualitySection />
       <MembersSection />
+      <BillingSection />
+      <PrivacySection />
       <form
         action={async () => {
           "use server";

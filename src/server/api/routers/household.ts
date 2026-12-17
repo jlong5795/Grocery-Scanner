@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import { authedProcedure, createTRPCRouter, protectedProcedure } from "~/server/api/trpc";
+import { env } from "~/env";
 import { db } from "~/server/db";
 import {
   createHousehold,
@@ -34,7 +35,7 @@ export const householdRouter = createTRPCRouter({
 
   create: authedProcedure
     .input(z.object({ name: z.string().min(1).max(80) }))
-    .mutation(({ ctx, input }) => createHousehold(db, ctx.session.user.id, input.name)),
+    .mutation(({ ctx, input }) => createHousehold(db, ctx.session.user.id, input.name, env.FREE_SCAN_CREDITS)),
 
   join: authedProcedure
     .input(z.object({ code: z.string().min(4).max(40) }))

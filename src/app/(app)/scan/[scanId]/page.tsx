@@ -227,7 +227,7 @@ function DetectionCard({
     <li>
       <Card className={`flex flex-col gap-3 ${state === "reject" ? "opacity-50" : ""}`}>
         <div className="flex items-center gap-3">
-          {photo && <Crop src={photo.src} photoWidth={photo.width} photoHeight={photo.height} box={box} />}
+          {photo?.src && <Crop src={photo.src} photoWidth={photo.width} photoHeight={photo.height} box={box} />}
           <div className="min-w-0 flex-1">
             <p className="text-lg font-semibold">{decision?.name ?? d.name}</p>
             <p className="text-sm text-muted">

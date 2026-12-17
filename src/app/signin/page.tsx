@@ -76,6 +76,9 @@ export default async function SignInPage({
           AUTH_DEV_LOGIN=true for local development.
         </p>
       )}
+      <a className="text-center text-sm text-muted underline" href="/privacy">
+        Privacy
+      </a>
     </main>
   );
 }

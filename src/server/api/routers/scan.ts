@@ -4,8 +4,13 @@ import { SCOPED_HOUSEHOLD } from "~/server/householdDb";
 
 import { createTRPCRouter, protectedProcedure } from "~/server/api/trpc";
 import { finalizeScan, processScan, reviewScan, scanQualityReport } from "~/server/services/scans";
-import { photoUrl, readPhoto } from "~/server/services/storage";
-import { detectItemsInPhoto } from "~/server/services/vision";
+import { deleteScanPhotos } from "~/server/services/privacy";
+import { deletePhoto, photoUrl, readPhoto } from "~/server/services/storage";
+import { env } from "~/env";
+import { db as rawDb } from "~/server/db";
+import { parseEncryptionKey } from "~/server/secrets";
+import { fundScan, refundScan } from "~/server/services/billing";
+import { visionDetector } from "~/server/services/vision";
 
 const storageType = z.enum(["REFRIGERATED", "DRY"]);
 
@@ -32,7 +37,7 @@ export const scanRouter = createTRPCRouter({
     });
     return {
       ...scan,
-      photos: scan.photos.map((p) => ({ ...p, src: photoUrl(p.url)! })),
+      photos: scan.photos.map((p) => ({ ...p, src: p.deletedAt ? null : photoUrl(p.url) })),
     };
   }),
 
@@ -54,13 +59,33 @@ export const scanRouter = createTRPCRouter({
   process: protectedProcedure
     .input(z.object({ scanId: z.string() }))
     .mutation(async ({ ctx, input }) => {
-      await ctx.db.scan.update({
-        where: { id: input.scanId, status: { in: ["UPLOADING", "FAILED"] } },
-        data: { status: "PROCESSING", error: null },
+      const scan = await ctx.db.scan.findUniqueOrThrow({
+        where: { id: input.scanId },
+        include: { _count: { select: { photos: true } } },
       });
-      after(() =>
-        processScan(ctx.db, input.scanId, { detect: detectItemsInPhoto, readPhoto }),
+      // Charge before queueing, so an out-of-credits scan says so right away.
+      const funding = await fundScan(
+        rawDb,
+        ctx.householdId,
+        scan.id,
+        scan._count.photos,
+        parseEncryptionKey(env.APP_ENCRYPTION_KEY),
       );
+      try {
+        await ctx.db.scan.update({
+          where: { id: input.scanId, status: { in: ["UPLOADING", "FAILED"] } },
+          data: { status: "PROCESSING", error: null },
+        });
+      } catch (err) {
+        await refundScan(rawDb, ctx.householdId, scan.id);
+        throw err;
+      }
+      const apiKey = funding.kind === "own-key" ? funding.apiKey : null;
+      after(async () => {
+        await processScan(ctx.db, input.scanId, { detect: visionDetector(apiKey), readPhoto });
+        const done = await ctx.db.scan.findUnique({ where: { id: input.scanId }, select: { status: true } });
+        if (done?.status === "FAILED") await refundScan(rawDb, ctx.householdId, input.scanId);
+      });
       return { status: "PROCESSING" as const };
     }),
 
@@ -87,5 +112,13 @@ export const scanRouter = createTRPCRouter({
   /** Commit catalog updates and compute the "not spotted" list. */
   finalize: protectedProcedure
     .input(z.object({ scanId: z.string() }))
-    .mutation(({ ctx, input }) => finalizeScan(ctx.db, input.scanId)),
+    .mutation(async ({ ctx, input }) => {
+      const result = await finalizeScan(ctx.db, input.scanId);
+      const days = env.PHOTO_RETENTION_DAYS;
+      if (days) {
+        const olderThan = new Date(Date.now() - days * 86_400_000);
+        after(() => deleteScanPhotos(ctx.db, deletePhoto, { olderThan }).then(() => undefined));
+      }
+      return result;
+    }),
 });

@@ -85,6 +85,14 @@ model Household {
   inviteCode String   @unique
   createdAt  DateTime @default(now())
 
+  // Bring your own Anthropic key: scans then bill the household's own account
+  // and use no credits. Stored encrypted (APP_ENCRYPTION_KEY); hint is the last 4.
+  anthropicKeyEnc  String?
+  anthropicKeyHint String?
+  // Scans without credits (the app's original household, or friends and family).
+  billingExempt    Boolean       @default(false)
+  credits          CreditEntry[]
+
   members      Membership[]
   scans        Scan[]
   pantryItems  PantryItem[]
@@ -181,6 +189,7 @@ model ScanPhoto {
   scanId     String
   scan       Scan        @relation(fields: [scanId], references: [id], onDelete: Cascade)
   url        String // blob storage URL
+  deletedAt  DateTime? // the image was deleted from storage; the row stays for scan history
   width      Int
   height     Int
   createdAt  DateTime    @default(now())
@@ -436,4 +445,29 @@ model CartHandoff {
   confirmedAt DateTime?
 
   @@index([createdAt])
+}
+
+// ---------------------------------------------------------------------------
+// Scan credits (phase 3): metered pay-per-use for households without their own key
+// ---------------------------------------------------------------------------
+
+enum CreditReason {
+  GRANT // free credits on sign-up, or given by hand
+  PURCHASE // bought (phase 4)
+  SCAN // spent: one credit per photo processed
+  REFUND // a scan that failed gets its credits back
+}
+
+// A ledger: the balance is the sum of delta. Never updated, only appended.
+model CreditEntry {
+  id          String       @id @default(cuid())
+  householdId String
+  household   Household    @relation(fields: [householdId], references: [id], onDelete: Cascade)
+  delta       Int
+  reason      CreditReason
+  scanId      String?
+  note        String?
+  createdAt   DateTime     @default(now())
+
+  @@index([householdId, createdAt])
 }

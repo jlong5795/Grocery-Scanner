@@ -57,9 +57,12 @@ export interface PhotoInput {
 const clamp = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, n));
 
 /** Turn API failures into messages the scan screen can show a person. */
-export function friendlyError(err: unknown): Error {
+export function friendlyError(err: unknown, whose = "the server's"): Error {
   if (err instanceof Anthropic.AuthenticationError) {
-    return new Error("Item recognition isn't set up: the server's Anthropic API key is invalid.");
+    return new Error(`Item recognition isn't set up: ${whose} Anthropic API key is invalid.`);
+  }
+  if (err instanceof Anthropic.PermissionDeniedError) {
+    return new Error(`${whose[0]!.toUpperCase()}${whose.slice(1)} Anthropic API key can't use the vision model.`);
   }
   if (err instanceof Anthropic.RateLimitError) {
     return new Error("Item recognition is busy right now. Try again in a minute.");

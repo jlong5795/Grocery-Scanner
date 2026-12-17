@@ -3,6 +3,7 @@
 import { TRPCError } from "@trpc/server";
 import { redirect } from "next/navigation";
 
+import { env } from "~/env";
 import { db } from "~/server/db";
 import { currentHousehold } from "~/server/householdSession";
 import { createHousehold, joinHousehold } from "~/server/services/households";
@@ -20,7 +21,7 @@ async function run(fn: (userId: string) => Promise<unknown>) {
 }
 
 export async function createHouseholdAction(form: FormData) {
-  await run((userId) => createHousehold(db, userId, String(form.get("name") ?? "")));
+  await run((userId) => createHousehold(db, userId, String(form.get("name") ?? ""), env.FREE_SCAN_CREDITS));
 }
 
 export async function joinHouseholdAction(form: FormData) {
